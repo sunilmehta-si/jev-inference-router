@@ -89,7 +89,7 @@ def create_app(settings=None, decider=None, generator=None):
         await decider.close()
         await generator.close()
 
-    app = FastAPI(title="Jev Inference Router", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Jev Inference Router", version="0.2.0", lifespan=lifespan)
     app.add_middleware(BodyLimit)
 
     @app.middleware("http")

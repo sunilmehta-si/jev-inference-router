@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from jev_router import __version__  # noqa: E402
 from jev_router.config import Settings  # noqa: E402
 from jev_router.decision import (  # noqa: E402
     OPTIONS,
@@ -22,6 +23,7 @@ from jev_router.decision import (  # noqa: E402
     rule_route,
 )
 from jev_router.generation import LocalGenerator  # noqa: E402
+from jev_router.inputs import fingerprint  # noqa: E402
 from jev_router.policy import Policy  # noqa: E402
 from jev_router.pricing import USD_PER_MILLION_INPUT_TOKENS, cost_usd  # noqa: E402
 from jev_router.retrieval import Knowledge  # noqa: E402
@@ -143,6 +145,8 @@ async def run(args):
         "dataset": "24 manually labeled synthetic examples; demonstration suite only",
         "python": platform.python_version(),
         "typesafe_sdk": version("typesafe-sdk"),
+        "router_version": __version__,
+        "router_inputs": fingerprint(),
         "confidence_threshold": settings.confidence_min,
         "jev_or_demo": summarize(rows),
         "rules": summarize(baseline),

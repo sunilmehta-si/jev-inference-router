@@ -5,7 +5,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
 
@@ -71,7 +71,7 @@ def create_app(settings=None, decider=None, generator=None):
     app.add_middleware(BodyLimit)
     app.add_middleware(SecurityHeaders)
 
-    def authenticate(request):
+    def authenticate(request: Request):
         if settings.router_key:
             expected = "Bearer " + settings.router_key
             actual = request.headers.get("authorization", "")
@@ -116,9 +116,8 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(404)
         return FileResponse(str(files("jev_router").joinpath("static", name)))
 
-    @app.post("/api/chat")
-    async def chat(payload: ChatRequest, request: Request):
-        authenticate(request)
+    @app.post("/api/chat", dependencies=[Depends(authenticate)])
+    async def chat(payload: ChatRequest):
         now = time.monotonic()
         while arrivals and arrivals[0] < now - 60:
             arrivals.popleft()

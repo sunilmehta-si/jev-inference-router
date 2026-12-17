@@ -176,3 +176,15 @@ async def test_inflight_limit():
         ).status_code == 429
         event.set()
         assert all(r.status_code == 200 for r in await asyncio.gather(*jobs))
+
+
+@pytest.mark.asyncio
+async def test_a_caller_without_the_key_learns_nothing_about_the_request_format():
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.post("/api/chat", json={"question": "", "unknown": 1})
+        assert response.status_code == 401
+        assert response.json() == {"detail": "Invalid router API key"}

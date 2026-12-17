@@ -18,6 +18,7 @@ VARIABLES = {
     "confidence_min": "ROUTE_CONFIDENCE_MIN",
     "needs_context_max": "ROUTE_NEEDS_CONTEXT_MAX",
     "relevance_min": "ROUTE_RELEVANCE_MIN",
+    "fallback": "ROUTER_FALLBACK",
     "decision_timeout": "DECISION_TIMEOUT_SECONDS",
     "request_timeout": "REQUEST_TIMEOUT_SECONDS",
     "breaker_failures": "JEV_BREAKER_FAILURES",
@@ -43,6 +44,7 @@ class Settings:
     confidence_min: float = 0.65
     needs_context_max: float = 0.65
     relevance_min: float = 1.2
+    fallback: str = "clarify"
     decision_timeout: float = 8.0
     request_timeout: float = 45.0
     breaker_failures: int = 5
@@ -58,6 +60,8 @@ class Settings:
     def problems(self):
         if self.mode not in {"demo", "live"}:
             yield "ROUTER_MODE must be demo or live"
+        if self.fallback not in {"clarify", "rules"}:
+            yield "ROUTER_FALLBACK must be clarify or rules"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):
             yield "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
         for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):

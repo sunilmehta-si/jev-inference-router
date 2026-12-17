@@ -3,7 +3,7 @@
 import time
 from dataclasses import dataclass, field
 
-from .decision import DecisionUnavailable
+from .decision import DecisionUnavailable, rule_route
 from .generation import Generation, GenerationUnavailable
 from .policy import Policy
 from .pricing import cost_usd
@@ -75,13 +75,9 @@ class Pipeline:
             decision = await self.decider.decide(question, documents)
         except DecisionUnavailable as failure:
             self.metrics.decision_failures.labels(failure.reason).inc()
-            return Plan(
-                "clarify",
-                "decision_unavailable",
-                outcome="decision_unavailable",
-                text="Jev is unavailable. Retry later; no decision was accepted.",
-                decision_ms=elapsed_ms(started),
-            )
+            plan = self.without_decision(question, documents)
+            plan.decision_ms = elapsed_ms(started)
+            return plan
         self.metrics.decision_latency.observe(decision.duration_ms / 1000)
         if decision.source == "jev":
             self.metrics.input_tokens.inc(decision.input_tokens or 0)
@@ -96,6 +92,28 @@ class Pipeline:
             decision_ms=round(decision.duration_ms, 2),
         )
 
+    def without_decision(self, question, documents):
+        """Jev gave no decision: say so, or route by the keyword rules when the settings allow it.
+
+        The rules have no probabilities, so none are shown, and the reason names them."""
+        if self.settings.fallback == "clarify":
+            return Plan(
+                "clarify",
+                "decision_unavailable",
+                outcome="decision_unavailable",
+                text="Jev is unavailable. Retry later; no decision was accepted.",
+            )
+        route = rule_route(question)
+        if route == "retrieve" and not documents:
+            route = "clarify"
+        return Plan(
+            route,
+            "fallback_rules",
+            outcome="fallback",
+            text=CLARIFY if route == "clarify" else None,
+            documents=documents if route == "retrieve" else [],
+        )
+
     def describe(self, plan):
         """What is known once the question has a plan: everything but the generated answer."""
         decision = plan.decision
@@ -106,7 +124,11 @@ class Pipeline:
             "policy_reason": plan.reason,
             "decision": decision.model_dump() if decision else None,
             "sources": [
-                {"id": d["id"], "text": d["text"], "relevance": decision.relevance[d["id"]]}
+                {
+                    "id": d["id"],
+                    "text": d["text"],
+                    "relevance": decision.relevance[d["id"]] if decision else None,
+                }
                 for d in plan.documents
             ],
             "estimated_jev_cost_usd": self.cost(plan),

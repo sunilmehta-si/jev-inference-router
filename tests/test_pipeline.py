@@ -1,7 +1,7 @@
 import pytest
 
 from jev_router.config import Settings
-from jev_router.decision import DemoDecider
+from jev_router.decision import DecisionUnavailable, DemoDecider
 from jev_router.generation import DemoGenerator
 from jev_router.metrics import Metrics
 from jev_router.models import Decision
@@ -39,3 +39,21 @@ async def test_a_clarification_asks_for_what_is_missing():
     texts = [unsure.text, vague.text, no_document.text]
     assert vague.text == CLARIFY and len(set(texts)) == 3
     assert "what kind of question" in unsure.text and "none of its documents" in no_document.text
+
+
+@pytest.mark.asyncio
+async def test_without_jev_the_rules_route_only_when_the_settings_say_so():
+    down = DecisionUnavailable("timeout")
+    plan = await pipeline(down).plan("Explain Linux")
+    assert (plan.route, plan.reason) == ("clarify", "decision_unavailable")
+
+    rules = pipeline(down, fallback="rules")
+    general = await rules.plan("Explain Linux")
+    project = await rules.plan("How do I set up this router?")
+    vague = await rules.plan("Fix the broken deployment")
+    assert [p.route for p in (general, project, vague)] == ["local_llm", "retrieve", "clarify"]
+    for plan in (general, project, vague):
+        described = rules.describe(plan)
+        assert described["policy_reason"] == "fallback_rules" and described["decision"] is None
+        assert described["estimated_jev_cost_usd"] is None, "the failed call may be billed"
+    assert [s["relevance"] for s in rules.describe(project)["sources"]] == [None] * 3

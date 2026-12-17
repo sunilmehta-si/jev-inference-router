@@ -15,7 +15,7 @@ The intervals overlap almost entirely: the suite does not rank these systems. Qu
 
 ## The confidence limit
 
-The policy turns a decision below the limit into a clarification. What other limits would have done with the same recorded decisions, if the search also had a relevant document for each project question (the report does not hold the relevance scores):
+The policy turns a decision below the limit into a clarification. What other limits would have done with the same recorded decisions, if the search also had a relevant document for each project question (this report does not hold the relevance scores; a new one does):
 
 | Confidence limit | Answered | Wrong route | Clarified although answerable |
 |---:|---:|---:|---:|

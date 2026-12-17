@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from jev_router import __version__  # noqa: E402
 from jev_router.config import Settings  # noqa: E402
@@ -59,7 +60,7 @@ def summarize(rows, predicted="route", latency="duration_ms"):
 
 
 async def run(args):
-    cases = json.loads(Path("evaluations/cases.json").read_text())
+    cases = json.loads((ROOT / "evaluations/cases.json").read_text())
     settings = Settings.from_env() if args.mode == "live" else Settings()
     decider = JevDecider(settings) if args.mode == "live" else DemoDecider()
     generator = LocalGenerator(settings) if args.include_qwen else None
@@ -85,6 +86,7 @@ async def run(args):
                     "confidence": d.confidence,
                     "probabilities": d.probabilities,
                     "needs_context": d.needs_context,
+                    "relevance": d.relevance,
                     "duration_ms": round(d.duration_ms, 2),
                     "input_tokens": d.input_tokens,
                 }
@@ -142,7 +144,7 @@ async def run(args):
     report = {
         "created_utc": datetime.now(UTC).isoformat(),
         "mode": args.mode,
-        "dataset": "24 manually labeled synthetic examples; demonstration suite only",
+        "dataset": f"{len(cases)} manually labeled synthetic examples; demonstration suite only",
         "python": platform.python_version(),
         "typesafe_sdk": version("typesafe-sdk"),
         "router_version": __version__,
@@ -177,7 +179,7 @@ async def run(args):
                 "Different tasks; no universal speed claim."
             ),
         }
-    path = Path(args.output or f"evaluations/{args.mode}-results.json")
+    path = Path(args.output or ROOT / f"evaluations/{args.mode}-results.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + "\n")
     print(

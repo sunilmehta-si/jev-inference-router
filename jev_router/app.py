@@ -14,40 +14,12 @@ from .decision import DecisionUnavailable, DemoDecider, JevDecider, effective_ro
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .models import ChatRequest
 from .retrieval import Knowledge
+from .web import BodyLimit, SecurityHeaders, docs_page
 
 CLARIFY = (
     "Please provide the specific service, goal, error message, and relevant context. "
     "This application can explain and recommend steps; it does not execute infrastructure changes."
 )
-
-
-class BodyLimit:
-    def __init__(self, app, limit=16384):
-        self.app, self.limit = app, limit
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST":
-            return await self.app(scope, receive, send)
-        chunks, size = [], 0
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            size += len(message.get("body", b""))
-            if size > self.limit:
-                return await JSONResponse({"detail": "Request body exceeds 16 KiB"}, 413)(
-                    scope, receive, send
-                )
-            chunks.append(message)
-            if not message.get("more_body"):
-                break
-
-        async def replay():
-            if chunks:
-                return chunks.pop(0)
-            return await receive()
-
-        await self.app(scope, replay, send)
 
 
 def configuration_answer(question, settings):
@@ -89,19 +61,15 @@ def create_app(settings=None, decider=None, generator=None):
         await decider.close()
         await generator.close()
 
-    app = FastAPI(title="Jev Inference Router", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Jev Inference Router",
+        version="0.2.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
     app.add_middleware(BodyLimit)
-
-    @app.middleware("http")
-    async def security_headers(request, call_next):
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
-        )
-        return response
+    app.add_middleware(SecurityHeaders)
 
     def authenticate(request):
         if settings.router_key:
@@ -128,6 +96,10 @@ def create_app(settings=None, decider=None, generator=None):
     @app.get("/metrics")
     async def metrics():
         return Response(generate_latest(registry), media_type="text/plain; version=0.0.4")
+
+    @app.get("/docs", include_in_schema=False)
+    async def docs():
+        return docs_page("Jev Inference Router")
 
     @app.get("/")
     async def index():

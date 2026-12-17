@@ -1,0 +1,88 @@
+"""What every request passes before and after the application: body size and headers."""
+
+import base64
+import hashlib
+import re
+
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
+
+CONTENT_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+)
+
+SWAGGER_CDN = "https://cdn.jsdelivr.net"
+
+
+def docs_page(title):
+    """The API documentation, with a policy that lets it load Swagger UI and run its own script.
+
+    The page's one inline script is allowed by its hash, so no other inline script runs.
+    """
+    page = get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title=title,
+        swagger_favicon_url="data:,",
+        oauth2_redirect_url=None,
+    )
+    inline = re.findall(rb"<script>(.*?)</script>", page.body, re.S)
+    hashes = " ".join(
+        f"'sha256-{base64.b64encode(hashlib.sha256(script).digest()).decode()}'"
+        for script in inline
+    )
+    page.headers["Content-Security-Policy"] = CONTENT_POLICY.replace(
+        "script-src 'self'", f"script-src 'self' {SWAGGER_CDN} {hashes}"
+    ).replace("style-src 'self'", f"style-src 'self' {SWAGGER_CDN} 'unsafe-inline'")
+    return page
+
+
+class BodyLimit:
+    def __init__(self, app, limit=16384):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            size += len(message.get("body", b""))
+            if size > self.limit:
+                return await JSONResponse({"detail": "Request body exceeds 16 KiB"}, 413)(
+                    scope, receive, send
+                )
+            chunks.append(message)
+            if not message.get("more_body"):
+                break
+
+        async def replay():
+            if chunks:
+                return chunks.pop(0)
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+class SecurityHeaders:
+    """Sets the headers as the response starts, so a streamed body passes through untouched."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store"
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers.setdefault("Content-Security-Policy", CONTENT_POLICY)
+            await send(message)
+
+        await self.app(scope, receive, with_headers)

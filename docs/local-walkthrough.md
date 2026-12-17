@@ -78,7 +78,7 @@ Try these examples:
 3. `Fix the broken deployment` — clarification, no generation or execution.
 4. `What is the router output token limit?` — deterministic configuration answer.
 
-The right panel fills in as soon as the route is known, and the answer is written below it as
+The right panel fills in as soon as the route is known, and the answer is written beside it as
 the model produces it. It shows the selected/effective path, confidence, missing-context
 probability, probabilities, timing, estimated cost, and source text. Cost estimates
 cover reported Jev input tokens only; retries can add billing not present in a result.

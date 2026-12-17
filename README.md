@@ -15,12 +15,17 @@ Built by [Sunil Mehta](https://github.com/sunilmehta-si), alongside
 ## What it demonstrates
 
 - Hosted Jev **Choice**, **Noul**, and **Score** questions batched in one API call.
-- Routing to local Qwen, project-document retrieval, or clarification.
-- A deterministic allowlist answers configuration questions without model calls.
-- Browser chat with visible probabilities, policy decisions, sources, timing, and cost.
-- Server-side credentials, bounded requests, sanitized failures, and Prometheus metrics.
-- Reproducible comparisons against simple rules and local Qwen classification.
-- Non-root container packaging and GitHub Actions tests/builds.
+- Routing to local Qwen, project-document retrieval, or clarification, under a policy that is plain
+  Python and settable.
+- The decision is shown as soon as it is made, and the answer as the model writes it.
+- An OpenAI-compatible API, with the route beside the answer.
+- A router that survives Jev: a breaker for outages, an optional fallback to keyword rules, a daily
+  budget, and a cache, so a repeated question is not paid for twice.
+- Work that stops when the caller leaves: the Jev call and the generation are cancelled.
+- Metrics, alerts and a log that say why something failed, and never contain a question or a key.
+- Reproducible comparisons against simple rules and local Qwen classification, with the
+  [uncertainty behind each score](evaluations/analysis.md).
+- A non-root, read-only container and a Kubernetes manifest, both started and asked questions in CI.
 
 ## Try without credentials
 
@@ -59,7 +64,9 @@ on an Apple M5 Pro. Results are application-specific, not a general model benchm
 Jev correctly selected retrieval on two documentation questions, but the confidence
 policy abstained at 0.59 and 0.64. Rules instead misrouted two clarification cases.
 There were **0 selected-route disagreements in 24 reversed-option checks**. This
-suite does not establish robust calibration or general superiority over rules.
+suite does not establish robust calibration or general superiority over rules: with 24 questions,
+22 right means somewhere between 74% and 98%. [The analysis](evaluations/analysis.md) also shows that
+Jev's own choice was right every time, and what other confidence limits would have done.
 
 The Qwen baseline generates a JSON label; Jev returns distributions and relevance
 scores. Their work differs, so the latency comparison is not a universal speed claim.
@@ -74,7 +81,8 @@ See [methodology and failure cases](evaluations/README.md),
 ## Verify
 
 ```sh
-make check          # lint, formatting, 13 automated tests
+make check          # lint, formatting and the tests
+make alerts-check   # the alert rules, with promtool in Docker
 make secrets        # configured keys absent from Git index and history
 make evaluate       # offline fixtures, no API calls
 make evaluate-live  # 48 Jev calls + 24 local Qwen classification calls
@@ -91,10 +99,19 @@ The container packages the router, UI, and documents, not a GPU engine. Live use
 Docker Desktop needs `--env-file .env` and
 `-e LLM_BASE_URL=http://host.docker.internal:8000/v1`.
 
+The released image is `ghcr.io/sunilmehta-si/jev-inference-router`, for amd64 and arm64, with an
+attestation of where it was built. For Kubernetes see
+[deploy/kubernetes/router.yaml](deploy/kubernetes/router.yaml).
+
 ## Design and limits
 
-Read the [architecture](docs/architecture.md), [operations guide](docs/operations.md),
-and [local walkthrough](docs/local-walkthrough.md).
+| Page | What is in it |
+|---|---|
+| [API](docs/api.md) | Asking, streamed or not, and with an OpenAI client |
+| [Configuration](docs/configuration.md) | Every setting and its default |
+| [Operations](docs/operations.md) | Health, statuses, failures, metrics, alerts, Kubernetes |
+| [Architecture](docs/architecture.md) | The path of a question, and where each part is |
+| [Local walkthrough](docs/local-walkthrough.md) | Running it with Jev and your own GPU |
 
 This is a portfolio demonstration with single-process limits and a small lexical
 knowledge store. It does not execute infrastructure changes. Generated citations

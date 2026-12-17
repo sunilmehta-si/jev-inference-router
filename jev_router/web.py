@@ -39,8 +39,8 @@ def docs_page(title):
 
 
 class BodyLimit:
-    def __init__(self, app, limit=16384):
-        self.app, self.limit = app, limit
+    def __init__(self, app, rejected, limit=16384):
+        self.app, self.rejected, self.limit = app, rejected, limit
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
@@ -52,6 +52,7 @@ class BodyLimit:
                 return
             size += len(message.get("body", b""))
             if size > self.limit:
+                self.rejected.labels("body").inc()
                 return await JSONResponse({"detail": "Request body exceeds 16 KiB"}, 413)(
                     scope, receive, send
                 )

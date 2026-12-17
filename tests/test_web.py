@@ -7,6 +7,8 @@ import pytest
 
 from jev_router.app import create_app
 from jev_router.config import Settings
+from jev_router.decision import DemoDecider
+from jev_router.generation import DemoGenerator
 
 
 def client(app=None):
@@ -45,3 +47,28 @@ async def test_the_docs_page_may_load_what_it_needs_and_nothing_else():
         assert "fastapi.tiangolo.com" not in page.text
         # The chat page keeps the strict policy.
         assert "jsdelivr" not in (await c.get("/")).headers["Content-Security-Policy"]
+
+
+def samples(text, name):
+    """{labels: value} of one metric."""
+    return {m[1]: float(m[2]) for m in re.finditer(rf"^{name}(?:{{(.*?)}})? (\S+)$", text, re.M)}
+
+
+@pytest.mark.asyncio
+async def test_every_refusal_is_counted_by_reason():
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    key = {"Authorization": "Bearer " + "r" * 24}
+    async with client(create_app(settings, DemoDecider(), DemoGenerator())) as c:
+        await c.post("/api/chat", json={"question": "hello"})
+        await c.post("/api/chat", json={"question": ""}, headers=key)
+        await c.post("/api/chat", content=b"x" * 17000, headers=key)
+        for _ in range(32):
+            await c.post("/api/chat", json={"question": "hello"}, headers=key)
+        text = (await c.get("/metrics")).text
+    assert samples(text, "router_rejected_total") == {
+        'reason="auth"': 1,
+        'reason="rate"': 2,
+        'reason="active"': 0,
+        'reason="body"': 1,
+        'reason="invalid"': 1,
+    }

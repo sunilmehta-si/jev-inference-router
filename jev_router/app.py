@@ -5,14 +5,16 @@ from contextlib import asynccontextmanager
 from importlib.resources import files
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
-from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
 
 from . import __version__
 from .config import Settings
 from .decision import DecisionUnavailable, DemoDecider, JevDecider, effective_route
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .limits import Limits, Refused
+from .metrics import Metrics
 from .models import ChatRequest
 from .retrieval import Knowledge
 from .web import BodyLimit, SecurityHeaders, docs_page
@@ -44,15 +46,7 @@ def create_app(settings=None, decider=None, generator=None):
         LocalGenerator(settings) if settings.mode == "live" else DemoGenerator()
     )
     knowledge = Knowledge()
-    registry = CollectorRegistry()
-    requests = Counter(
-        "router_requests_total", "Completed requests", ["route", "outcome"], registry=registry
-    )
-    latency = Histogram("router_request_seconds", "Total request latency", registry=registry)
-    decision_latency = Histogram("router_decision_seconds", "Decision latency", registry=registry)
-    input_tokens = Counter(
-        "router_jev_input_tokens_total", "Jev billable input tokens", registry=registry
-    )
+    metrics = Metrics()
     limits = Limits()
 
     @asynccontextmanager
@@ -68,14 +62,20 @@ def create_app(settings=None, decider=None, generator=None):
         docs_url=None,
         redoc_url=None,
     )
-    app.add_middleware(BodyLimit)
+    app.add_middleware(BodyLimit, rejected=metrics.rejected)
     app.add_middleware(SecurityHeaders)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        metrics.rejected.labels("invalid").inc()
+        return await request_validation_exception_handler(request, exc)
 
     def authenticate(request: Request):
         if settings.router_key:
             expected = "Bearer " + settings.router_key
             actual = request.headers.get("authorization", "")
             if not secrets.compare_digest(actual.encode(), expected.encode()):
+                metrics.rejected.labels("auth").inc()
                 raise HTTPException(401, "Invalid router API key")
 
     @app.get("/healthz")
@@ -94,8 +94,8 @@ def create_app(settings=None, decider=None, generator=None):
         }
 
     @app.get("/metrics")
-    async def metrics():
-        return Response(generate_latest(registry), media_type="text/plain; version=0.0.4")
+    async def prometheus():
+        return Response(metrics.render(), media_type="text/plain; version=0.0.4")
 
     @app.get("/docs", include_in_schema=False)
     async def docs():
@@ -121,6 +121,7 @@ def create_app(settings=None, decider=None, generator=None):
         try:
             limits.enter()
         except Refused as refused:
+            metrics.rejected.labels(refused.reason).inc()
             raise HTTPException(
                 429, refused.message, headers={"Retry-After": str(refused.retry_after)}
             ) from None
@@ -158,9 +159,9 @@ def create_app(settings=None, decider=None, generator=None):
                         "estimated_jev_cost_usd": None,
                         "generation_model": None,
                     }
-                decision_latency.observe(decision.duration_ms / 1000)
+                metrics.decision_latency.observe(decision.duration_ms / 1000)
                 if decision.source == "jev":
-                    input_tokens.inc(decision.input_tokens)
+                    metrics.input_tokens.inc(decision.input_tokens)
                 route, reason, relevant = effective_route(
                     decision, documents, settings.confidence_min
                 )
@@ -202,7 +203,7 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(504, "Request exceeded its time budget") from None
         finally:
             limits.leave()
-            requests.labels(route, outcome).inc()
-            latency.observe(time.perf_counter() - start)
+            metrics.requests.labels(route, outcome).inc()
+            metrics.latency.observe(time.perf_counter() - start)
 
     return app

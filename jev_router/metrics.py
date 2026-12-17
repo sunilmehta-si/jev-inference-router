@@ -2,13 +2,19 @@
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
+from . import __version__
 from .decision import DecisionUnavailable
 from .generation import GenerationUnavailable
+from .inputs import fingerprint
 
 
 class Metrics:
     def __init__(self):
         self.registry = CollectorRegistry()
+        build = Gauge(
+            "router_build_info", "Always 1", ["version", "inputs"], registry=self.registry
+        )
+        build.labels(__version__, fingerprint()).set(1)
         self.requests = self.counter(
             "router_requests_total", "Completed requests", ["route", "outcome"]
         )

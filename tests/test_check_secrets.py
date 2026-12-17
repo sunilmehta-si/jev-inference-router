@@ -1,0 +1,59 @@
+import subprocess
+import sys
+
+import pytest
+
+from scripts.evaluate import ROOT
+
+KEY = "a-private-key-of-this-test-only"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    def git(*args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"]
+        subprocess.run(["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    def commit(**files):
+        for name, text in files.items():
+            (tmp_path / name.replace("_", ".")).write_text(text)
+        git("add", "--all")
+        git("commit", "--message", "change")
+
+    git("init")
+    commit(_gitignore=".env\n", app_py="print('hello')\n")
+    (tmp_path / ".env").write_text(f'ROUTER_API_KEY="{KEY}"\nLLM_API_KEY=short\n')
+    return tmp_path, git, commit
+
+
+def check(repo):
+    command = [sys.executable, ROOT / "scripts/check_secrets.py"]
+    done = subprocess.run(command, cwd=repo, capture_output=True, text=True)
+    assert KEY not in done.stdout + done.stderr
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_a_clean_repository_passes(repo):
+    assert check(repo[0])[0] == 0
+
+
+def test_a_key_that_was_committed_and_removed_again_is_found(repo):
+    path, _, commit = repo
+    commit(app_py=f"key = '{KEY}'\n")
+    commit(app_py="key = None\n")
+    assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")
+
+
+def test_a_key_that_is_only_staged_is_found(repo):
+    path, git, _ = repo
+    (path / "app.py").write_text(KEY)
+    git("add", "app.py")
+    assert check(path)[0] == 1
+
+
+def test_a_credential_by_its_prefix_and_a_tracked_private_file_are_found(repo):
+    path, git, commit = repo
+    commit(app_py="ts_live_" + "x" * 24)
+    assert "possible credential" in check(path)[1]
+    git("add", "--force", ".env")
+    assert "private configuration is tracked" in check(path)[1]

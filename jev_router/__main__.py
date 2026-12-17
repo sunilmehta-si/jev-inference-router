@@ -1,6 +1,7 @@
 """python -m jev_router          run the router
 python -m jev_router check    check the configuration and leave"""
 
+import math
 import sys
 
 import uvicorn
@@ -23,7 +24,15 @@ def main(args):
         return 0
     # One worker: the limits, the cache and the budget are this process's own.
     app = create_app(settings)
-    uvicorn.run(app, host=settings.host, port=settings.port, workers=1, access_log=False)
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        workers=1,
+        access_log=False,
+        # On SIGTERM answers in progress are finished, and none can take longer than this.
+        timeout_graceful_shutdown=math.ceil(settings.request_timeout),
+    )
     return 0
 
 

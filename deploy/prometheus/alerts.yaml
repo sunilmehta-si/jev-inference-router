@@ -1,0 +1,38 @@
+# Tested by alerts_test.yaml: make alerts-check
+groups:
+  - name: jev-router
+    rules:
+      - alert: JevRouterDown
+        expr: up{job="jev-router"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The router's metrics are unreachable"
+      - alert: JevPaused
+        # The breaker closes again by itself, so only an outage that lasts is worth a page.
+        expr: router_jev_circuit_open == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Jev has failed for five minutes; router_jev_failures_total has the reasons"
+      - alert: JevKeyRefused
+        # No waiting helps here: the key was revoked, or the account has no access.
+        expr: increase(router_jev_failures_total{reason="auth"}[10m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Jev does not accept TYPESAFE_API_KEY"
+      - alert: LocalModelFailing
+        # A share with a floor: one failure in three at night matters, one in a thousand does not.
+        expr: |
+          sum(rate(router_generation_failures_total[10m]))
+            / sum(rate(router_requests_total{route=~"local_llm|retrieve"}[10m])) > 0.05
+          and sum(increase(router_generation_failures_total[10m])) >= 3
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the questions for the local model fail"
+      - alert: JevBudgetSpent
+        expr: increase(router_jev_failures_total{reason="budget"}[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Today's Jev budget is used up; questions get the fallback until 00:00 UTC"

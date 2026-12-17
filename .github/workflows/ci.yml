@@ -40,6 +40,7 @@ jobs:
         run: |
           pytest -q -rs | tee "$RUNNER_TEMP/pytest.txt"
           ! grep -qE "[0-9]+ skipped" "$RUNNER_TEMP/pytest.txt"
+      - run: make alerts-check
       - run: python scripts/check_secrets.py
       - run: python scripts/evaluate.py --mode demo --output "$RUNNER_TEMP/demo-evaluation.json"
   container:

@@ -3,13 +3,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Route = Literal["local_llm", "retrieve", "clarify", "configuration"]
+MAX_QUESTION = 4000
+MAX_OUTPUT_TOKENS = 512
 
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question: str = Field(min_length=1, max_length=4000)
-    max_tokens: int = Field(default=192, ge=16, le=512)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION)
+    max_tokens: int = Field(default=192, ge=16, le=MAX_OUTPUT_TOKENS)
 
     @field_validator("question")
     @classmethod

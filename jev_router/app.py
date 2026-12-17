@@ -18,7 +18,7 @@ from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .guards import guarded
 from .limits import Limits
 from .metrics import Metrics
-from .models import ChatRequest
+from .models import MAX_OUTPUT_TOKENS, ChatRequest
 from .pipeline import Pipeline
 from .streaming import TOO_SLOW, TurnResponse, events, json_lines
 from .turn import Turn
@@ -97,7 +97,7 @@ def create_app(settings=None, decider=None, generator=None):
             "confidence_min": settings.confidence_min,
             "needs_context_max": settings.needs_context_max,
             "relevance_min": settings.relevance_min,
-            "max_output_tokens": 512,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
         }
 
     @app.get("/metrics")

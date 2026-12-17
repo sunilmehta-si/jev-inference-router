@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from .decision import DecisionUnavailable, rule_route
 from .generation import Generation, GenerationUnavailable
+from .models import MAX_OUTPUT_TOKENS
 from .policy import Policy
 from .pricing import cost_usd
 from .retrieval import Knowledge
@@ -35,7 +36,7 @@ def configuration_answer(question, settings):
         "what is the router output token limit",
         "what is this router's output token limit",
     }:
-        return "This router accepts a maximum of 512 output tokens per request."
+        return f"This router accepts a maximum of {MAX_OUTPUT_TOKENS} output tokens per request."
     if text in {"what port does this router use", "where is this router's ui"}:
         return f"The local UI is http://127.0.0.1:{settings.port}/."
     if text in {"what mode is this router running in", "what is the router mode"}:

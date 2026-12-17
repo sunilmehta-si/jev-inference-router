@@ -1,0 +1,64 @@
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from scripts.analyze import EVALUATIONS, analysis, at_limit, most_wrong, paired, wilson
+
+LIVE = json.loads((EVALUATIONS / "live-results.json").read_text())
+
+
+def test_the_published_analysis_is_what_the_script_makes_of_the_recorded_run():
+    page = (EVALUATIONS / "analysis.md").read_text()
+    assert page == analysis(LIVE), "run python scripts/analyze.py --write"
+    assert Path(EVALUATIONS / "README.md").exists()
+
+
+def test_the_interval():
+    # Newcombe (1998), table I: 81 of 263.
+    low, high = wilson(81, 263)
+    assert (round(low, 4), round(high, 4)) == (0.2553, 0.3662)
+    assert wilson(0, 10)[0] == 0 and wilson(10, 10)[1] == pytest.approx(1)
+
+
+def test_no_mistake_in_n_cases_is_not_a_proof():
+    # The chance to see no mistake in 24 cases at that error rate is the 5% that is left.
+    assert math.isclose((1 - most_wrong(24)) ** 24, 0.05)
+
+
+def test_the_paired_comparison_counts_only_the_cases_that_differ():
+    truth = ["x"] * 8
+    first, second = ["x"] * 8, ["x"] * 3 + ["y"] * 5
+    assert paired(first, second, truth) == (5, 0, 0.0625)
+    assert paired(first, first, truth) == (0, 0, 1.0)
+    # Both wrong in different ways is still no difference.
+    assert paired(["y"], ["z"], ["x"]) == (0, 0, 1.0)
+
+
+def test_a_limit_trades_wrong_answers_for_needless_clarifications():
+    def row(expected, selected, confidence, needs_context=0.1):
+        return {
+            "expected": expected,
+            "selected_route": selected,
+            "confidence": confidence,
+            "needs_context": needs_context,
+        }
+
+    rows = [
+        row("local_llm", "local_llm", 0.9),
+        row("retrieve", "retrieve", 0.6),
+        row("retrieve", "local_llm", 0.5),
+        row("clarify", "local_llm", 0.4),
+        row("clarify", "clarify", 0.9),
+        row("local_llm", "local_llm", 0.9, needs_context=0.7),
+    ]
+    assert at_limit(rows, 0) == (4, 2, 2)
+    assert at_limit(rows, 0.55) == (2, 0, 2)
+    assert at_limit(rows, 0.95) == (0, 0, 4)
+
+
+def test_the_recorded_policy_is_the_analysed_policy():
+    answered, wrong, _ = at_limit(LIVE["results"], LIVE["confidence_threshold"])
+    assert answered == LIVE["accepted_nonclarify_count"]
+    assert 1 - wrong / answered == LIVE["accepted_nonclarify_accuracy"]

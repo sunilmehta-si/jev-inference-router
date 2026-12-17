@@ -1,0 +1,162 @@
+import asyncio
+from datetime import date
+
+import pytest
+from test_pipeline import Decider, decision
+
+from jev_router.config import Settings
+from jev_router.decision import DecisionUnavailable
+from jev_router.guards import Breaker, Budget, Cache, guarded
+from jev_router.metrics import Metrics
+
+
+class Clock:
+    now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+async def ask(guard, times=1):
+    """The reason of each failure, or "ok"."""
+    reasons = []
+    for _ in range(times):
+        try:
+            await guard.decide("Explain Linux", [])
+            reasons.append("ok")
+        except DecisionUnavailable as failure:
+            reasons.append(failure.reason)
+    return reasons
+
+
+@pytest.mark.asyncio
+async def test_after_failures_in_a_row_jev_is_left_alone_then_tried_once():
+    jev, clock = Decider(DecisionUnavailable("timeout")), Clock()
+    breaker = Breaker(jev, Metrics(), failures=3, seconds=30, clock=clock)
+    assert await ask(breaker, 5) == ["timeout"] * 3 + ["circuit_open"] * 2
+    assert jev.calls == 3
+    clock.now += 30
+    assert await ask(breaker, 3) == ["timeout", "circuit_open", "circuit_open"]
+    clock.now += 30
+    jev.result = decision()
+    assert await ask(breaker, 3) == ["ok"] * 3
+
+
+@pytest.mark.asyncio
+async def test_a_failure_about_one_question_does_not_count_as_an_outage():
+    jev = Decider(DecisionUnavailable("rejected"))
+    assert await ask(Breaker(jev, Metrics(), failures=2), 4) == ["rejected"] * 4
+
+
+@pytest.mark.asyncio
+async def test_only_one_question_at_a_time_tests_whether_jev_is_back():
+    release = asyncio.Event()
+
+    class Waiting(Decider):
+        async def decide(self, *args):
+            self.calls += 1
+            if self.calls > 1:
+                await release.wait()
+                return decision()
+            raise DecisionUnavailable("unreachable")
+
+    jev, clock = Waiting(None), Clock()
+    breaker = Breaker(jev, Metrics(), failures=1, seconds=30, clock=clock)
+    await ask(breaker)
+    clock.now += 30
+    first = asyncio.create_task(ask(breaker))
+    await asyncio.sleep(0)
+    assert await ask(breaker) == ["circuit_open"]
+    # The caller of the test question leaves: the next question takes its place.
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    release.set()
+    assert await ask(breaker, 2) == ["ok", "ok"]
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_question_is_decided_once_and_costs_nothing_the_second_time():
+    jev, clock = Decider(decision(input_tokens=400, duration_ms=380)), Clock()
+    cache = Cache(jev, Metrics(), entries=10, seconds=600, clock=clock)
+    first = await cache.decide("Explain Linux", [])
+    again = await cache.decide("Explain Linux", [])
+    assert (first.cached, first.input_tokens) == (False, 400)
+    assert (again.cached, again.input_tokens, again.duration_ms) == (True, 0, 0)
+    assert again.probabilities == first.probabilities and jev.calls == 1
+    clock.now += 600
+    assert (await cache.decide("Explain Linux", [])).cached is False
+    assert "Explain Linux" not in repr(cache.kept)
+
+
+@pytest.mark.asyncio
+async def test_the_cache_forgets_the_question_not_asked_for_longest():
+    jev = Decider(decision())
+    cache = Cache(jev, Metrics(), entries=2)
+    for question in ("a", "b", "a", "c", "a", "b"):
+        await cache.decide(question, [])
+    assert jev.calls == 4, "a, b and c once each, and b again after c pushed it out"
+
+
+@pytest.mark.asyncio
+async def test_a_failure_is_not_remembered():
+    jev = Decider(DecisionUnavailable("rejected"))
+    cache = Cache(jev, Metrics())
+    await ask(cache)
+    jev.result = decision()
+    assert await ask(cache) == ["ok"]
+
+
+def test_the_settings_choose_the_guards():
+    jev = Decider(decision())
+    assert isinstance(guarded(jev, Metrics(), Settings()), Cache)
+    assert isinstance(guarded(jev, Metrics(), Settings(cache_entries=0)), Breaker)
+
+
+@pytest.mark.asyncio
+async def test_the_budget_stops_the_calls_until_the_next_day():
+    day = [date(2026, 12, 17)]
+    # One million tokens cost $0.042.
+    jev, metrics = Decider(decision(input_tokens=1_000_000)), Metrics()
+    budget = Budget(jev, metrics, usd=0.08, today=lambda: day[0])
+    assert await ask(budget, 4) == ["ok", "ok", "budget", "budget"]
+    assert jev.calls == 2
+    assert "router_jev_spent_today_usd 0.084" in metrics.render().decode()
+    day[0] = date(2026, 12, 18)
+    assert await ask(budget) == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_a_call_of_unknown_cost_counts_as_the_dearest_so_far():
+    jev = Decider(decision(input_tokens=1_000_000))
+    budget = Budget(jev, Metrics(), usd=0.08)
+    await ask(budget)
+    jev.result = decision(input_tokens=None)
+    assert await ask(budget, 2) == ["ok", "budget"]
+
+
+def test_a_remembered_decision_does_not_touch_the_budget():
+    guards = guarded(Decider(decision()), Metrics(), Settings(daily_budget_usd=1))
+    assert [type(g) for g in (guards, guards.inner, guards.inner.inner)] == [Cache, Budget, Breaker]
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_may_be_billed_counts_and_one_that_was_turned_away_does_not():
+    jev = Decider(decision(input_tokens=1_000_000))
+    budget = Budget(jev, Metrics(), usd=1)
+    await ask(budget)
+    once = budget.spent
+    for reason, calls in (("auth", 1), ("unreachable", 1), ("timeout", 2), ("upstream_error", 3)):
+        jev.result = DecisionUnavailable(reason)
+        await ask(budget)
+        assert budget.spent == pytest.approx(once * calls), reason
+
+    class Hanging(Decider):
+        async def decide(self, *args):
+            await asyncio.sleep(60)
+
+    budget.inner = Hanging(None)
+    asked = asyncio.create_task(ask(budget))
+    await asyncio.sleep(0)
+    asked.cancel()
+    await asyncio.gather(asked, return_exceptions=True)
+    assert budget.spent == pytest.approx(once * 4), "its caller left, Jev may still charge"

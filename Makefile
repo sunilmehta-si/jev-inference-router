@@ -1,5 +1,6 @@
-.PHONY: setup check serve demo evaluate evaluate-live secrets
+.PHONY: setup check alerts-check serve demo evaluate evaluate-live secrets
 PY = .venv/bin/python
+PROMETHEUS = prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
 
 setup:
 	python3 -m venv .venv
@@ -10,11 +11,15 @@ check:
 	.venv/bin/ruff format --check .
 	.venv/bin/pytest -q
 
+# promtool comes with the Prometheus image.
+alerts-check:
+	docker run --rm --volume "$(CURDIR)/deploy/prometheus:/rules:ro" --entrypoint promtool $(PROMETHEUS) test rules /rules/alerts_test.yaml
+
 serve:
-	.venv/bin/uvicorn jev_router.app:create_app --factory --host 127.0.0.1 --port 8100 --workers 1
+	$(PY) -m jev_router
 
 demo:
-	ROUTER_MODE=demo ROUTER_API_KEY= .venv/bin/uvicorn jev_router.app:create_app --factory --host 127.0.0.1 --port 8100 --workers 1
+	ROUTER_MODE=demo ROUTER_API_KEY= $(PY) -m jev_router
 
 evaluate:
 	$(PY) scripts/evaluate.py --mode demo

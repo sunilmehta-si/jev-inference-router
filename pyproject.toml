@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jev-inference-router"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Observable TypeSafe Jev routing for local GPU inference"
 requires-python = ">=3.11,<3.15"
 dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "httpx>=0.28,<1", "typesafe-sdk>=0.7,<1", "python-dotenv>=1,<2", "prometheus-client>=0.21,<1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.11,<1"]
+
+[tool.setuptools.dynamic]
+version = {attr = "jev_router.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["jev_router*"]
@@ -22,6 +25,7 @@ jev_router = ["static/*", "knowledge/*.md"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100

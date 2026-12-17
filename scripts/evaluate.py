@@ -11,18 +11,22 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
+from jev_router import __version__  # noqa: E402
 from jev_router.config import Settings  # noqa: E402
 from jev_router.decision import (  # noqa: E402
     OPTIONS,
     DecisionUnavailable,
     DemoDecider,
     JevDecider,
-    effective_route,
     rule_route,
 )
 from jev_router.generation import LocalGenerator  # noqa: E402
+from jev_router.inputs import fingerprint  # noqa: E402
+from jev_router.policy import Policy  # noqa: E402
+from jev_router.pricing import USD_PER_MILLION_INPUT_TOKENS, cost_usd  # noqa: E402
 from jev_router.retrieval import Knowledge  # noqa: E402
 
 
@@ -56,11 +60,12 @@ def summarize(rows, predicted="route", latency="duration_ms"):
 
 
 async def run(args):
-    cases = json.loads(Path("evaluations/cases.json").read_text())
+    cases = json.loads((ROOT / "evaluations/cases.json").read_text())
     settings = Settings.from_env() if args.mode == "live" else Settings()
     decider = JevDecider(settings) if args.mode == "live" else DemoDecider()
     generator = LocalGenerator(settings) if args.include_qwen else None
     knowledge = Knowledge()
+    policy = Policy.of(settings)
     rows, baseline, qwen_rows = [], [], []
     tokens, reverse_tokens, disagreements = 0, 0, 0
     try:
@@ -72,7 +77,7 @@ async def run(args):
             baseline.append(row | {"route": rule_route(question), "duration_ms": 0})
             try:
                 d = await decider.decide(question, docs)
-                route, reason, _ = effective_route(d, docs, settings.confidence_min)
+                route, reason, _ = policy.apply(d, docs)
                 row |= {
                     "route": route,
                     "selected_route": d.selected_route,
@@ -81,13 +86,14 @@ async def run(args):
                     "confidence": d.confidence,
                     "probabilities": d.probabilities,
                     "needs_context": d.needs_context,
+                    "relevance": d.relevance,
                     "duration_ms": round(d.duration_ms, 2),
                     "input_tokens": d.input_tokens,
                 }
-                tokens += d.input_tokens
+                tokens += d.input_tokens or 0
                 if args.reverse_options:
                     other = await decider.decide(question, docs, reverse=True)
-                    reverse_tokens += other.input_tokens
+                    reverse_tokens += other.input_tokens or 0
                     disagrees = d.selected_route != other.selected_route
                     disagreements += int(disagrees)
                     row["reversed_selected_route"] = other.selected_route
@@ -114,7 +120,7 @@ async def run(args):
                         + "\nCandidate project passages: "
                         + json.dumps(docs)
                     )
-                    answer = await generator.answer(prompt, [], 64)
+                    answer = (await generator.answer(prompt, [], 64)).text
                     answer = answer.strip()
                     if answer.startswith("```"):
                         answer = answer.split("\n", 1)[1].rsplit("```", 1)[0].strip()
@@ -138,9 +144,11 @@ async def run(args):
     report = {
         "created_utc": datetime.now(UTC).isoformat(),
         "mode": args.mode,
-        "dataset": "24 manually labeled synthetic examples; demonstration suite only",
+        "dataset": f"{len(cases)} manually labeled synthetic examples; demonstration suite only",
         "python": platform.python_version(),
         "typesafe_sdk": version("typesafe-sdk"),
+        "router_version": __version__,
+        "router_inputs": fingerprint(),
         "confidence_threshold": settings.confidence_min,
         "jev_or_demo": summarize(rows),
         "rules": summarize(baseline),
@@ -152,8 +160,11 @@ async def run(args):
         else None,
         "measured_input_tokens": tokens,
         "reversed_input_tokens": reverse_tokens,
-        "estimated_jev_cost_usd": round((tokens + reverse_tokens) * 0.042 / 1_000_000, 8),
-        "pricing_note": "Estimate $0.042/M input tokens; retries and account pricing excluded",
+        "estimated_jev_cost_usd": round(cost_usd(tokens + reverse_tokens), 8),
+        "pricing_note": (
+            f"Estimate ${USD_PER_MILLION_INPUT_TOKENS}/M input tokens; "
+            "retries and account pricing excluded"
+        ),
         "option_order_checks": sum("option_order_disagreement" in r for r in rows),
         "option_order_disagreements": disagreements,
         "results": rows,
@@ -168,7 +179,7 @@ async def run(args):
                 "Different tasks; no universal speed claim."
             ),
         }
-    path = Path(args.output or f"evaluations/{args.mode}-results.json")
+    path = Path(args.output or ROOT / f"evaluations/{args.mode}-results.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + "\n")
     print(

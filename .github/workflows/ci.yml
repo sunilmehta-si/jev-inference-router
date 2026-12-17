@@ -1,14 +1,26 @@
 name: Test and build
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
+concurrency:
+  # A newer commit replaces the run of an older one on a pull request, never on main.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash  # with pipefail, so a failure before a pipe is one
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
@@ -23,7 +35,47 @@ jobs:
           echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
           "$RUNNER_TEMP/osv-scanner" scan source --lockfile requirements.txt:requirements-tested.txt
-      - run: ruff check . && ruff format --check . && pytest -q
+      - run: ruff check . && ruff format --check .
+      - name: Tests (a skipped one fails the build)
+        run: |
+          pytest -q -rs | tee "$RUNNER_TEMP/pytest.txt"
+          ! grep -qE "[0-9]+ skipped" "$RUNNER_TEMP/pytest.txt"
+      - run: make alerts-check
       - run: python scripts/check_secrets.py
-      - run: python scripts/evaluate.py --mode demo --output /tmp/demo-evaluation.json
+      - run: python scripts/evaluate.py --mode demo --output "$RUNNER_TEMP/demo-evaluation.json"
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          . e2e/kind.env
+          curl -sSfL -o "$RUNNER_TEMP/kind" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256_LINUX_AMD64}  $RUNNER_TEMP/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kind"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: e2e/kind.sh
+      - name: Diagnostics
+        if: failure()
+        run: |
+          . e2e/kind.env
+          k() { kubectl --context "kind-$KIND_CLUSTER" "$@"; }
+          k get pods -o wide || true
+          k get events --sort-by=.lastTimestamp | tail -30 || true
+          k logs deployment/jev-router --tail=60 || true
+  container:
+    # The release publishes both architectures, so both are built and started here first.
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build -t jev-inference-router:ci .
+      - run: e2e/container.sh jev-inference-router:ci

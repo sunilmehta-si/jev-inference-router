@@ -6,6 +6,9 @@ COPY pyproject.toml requirements-tested.txt README.md LICENSE ./
 COPY jev_router ./jev_router
 RUN pip install --no-cache-dir . -c requirements-tested.txt && useradd --uid 10001 --create-home router
 USER 10001
-ENV ROUTER_MODE=demo TYPESAFE_LOG_LEVEL=off
+ENV ROUTER_MODE=demo TYPESAFE_LOG_LEVEL=off ROUTER_HOST=0.0.0.0
 EXPOSE 8100
-CMD ["uvicorn", "jev_router.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8100", "--workers", "1"]
+# Python, since the slim image has no curl. A container that is up and not yet ready is not unhealthy.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=2)"]
+CMD ["python", "-m", "jev_router"]

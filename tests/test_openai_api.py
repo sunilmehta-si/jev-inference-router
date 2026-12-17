@@ -1,0 +1,104 @@
+import json
+
+import httpx
+import pytest
+
+from jev_router.app import create_app
+from jev_router.config import Settings
+from jev_router.decision import DemoDecider
+from jev_router.generation import DemoGenerator, Generation, GenerationUnavailable
+
+KEY = {"Authorization": "Bearer " + "r" * 24}
+LIVE = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+
+
+class Answer(DemoGenerator):
+    def __init__(self, generation):
+        self.generation = generation
+
+    async def answer(self, *args):
+        self.asked = args
+        if isinstance(self.generation, Exception):
+            raise self.generation
+        return self.generation
+
+
+async def complete(generation, headers=KEY, **body):
+    app = create_app(LIVE, DemoDecider(), Answer(generation))
+    question = {"model": "jev-router", "messages": [{"role": "user", "content": "Explain Linux"}]}
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post("/v1/chat/completions", json=question | body, headers=headers)
+
+
+@pytest.mark.asyncio
+async def test_a_completion_has_the_openai_shape_and_the_route_beside_it():
+    response = await complete(Generation("Linux is", 40, 2, truncated=True))
+    body = response.json()
+    assert body["object"] == "chat.completion" and body["model"] == "jev-router"
+    assert body["id"] == "chatcmpl-" + response.headers["x-request-id"]
+    assert body["choices"] == [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Linux is"},
+            "finish_reason": "length",
+        }
+    ]
+    assert body["usage"] == {"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42}
+    assert (body["router"]["route"], body["router"]["sources"]) == ("local_llm", [])
+
+
+def events(text):
+    lines = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
+    return [line if line == "[DONE]" else json.loads(line) for line in lines]
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_completion():
+    options = {"stream": True, "stream_options": {"include_usage": True}}
+    response = await complete(Generation("Linux is.", 40, 2), **options)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    first, *middle, last, usage, done = events(response.text)
+    assert first["choices"][0]["delta"]["role"] == "assistant"
+    assert first["router"]["route"] == "local_llm"
+    assert "".join(e["choices"][0]["delta"]["content"] for e in middle) == "Linux is."
+    assert last["choices"][0] == {"index": 0, "delta": {}, "finish_reason": "stop"}
+    assert usage["choices"] == [] and usage["usage"]["total_tokens"] == 42 and done == "[DONE]"
+    assert len({e["id"] for e in (first, *middle, last, usage)}) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stream_that_fails_has_an_error_and_no_done():
+    response = await complete(GenerationUnavailable("overloaded"), stream=True)
+    *_, last = events(response.text)
+    assert last["error"]["message"] == GenerationUnavailable.MESSAGES["overloaded"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "says"),
+    [
+        ({"model": "gpt-4"}, "jev-router"),
+        ({"messages": []}, "messages"),
+        (
+            {"messages": [{"role": r, "content": "x"} for r in ("user", "assistant", "user")]},
+            "keeps no conversation",
+        ),
+        ({"messages": [{"role": "system", "content": "x"}]}, "one user message"),
+        ({"messages": [{"role": "user", "content": " "}]}, "question"),
+        ({"max_completion_tokens": 5000}, "512"),
+    ],
+)
+async def test_what_the_router_cannot_do_is_refused_in_the_openai_error_shape(body, says):
+    response = await complete(Generation("never"), **body)
+    assert response.status_code == 400
+    assert says in response.json()["error"]["message"]
+    assert response.json()["error"]["type"] == "invalid_request_error"
+
+
+@pytest.mark.asyncio
+async def test_the_key_is_needed_and_failures_keep_their_status():
+    response = await complete(Generation("never"), headers={})
+    assert (response.status_code, list(response.json())) == (401, ["error"])
+    response = await complete(GenerationUnavailable("overloaded", retry_after="7"))
+    assert (response.status_code, response.headers["retry-after"]) == (503, "7")

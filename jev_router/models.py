@@ -3,13 +3,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Route = Literal["local_llm", "retrieve", "clarify", "configuration"]
+MAX_QUESTION = 4000
+MAX_OUTPUT_TOKENS = 512
 
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question: str = Field(min_length=1, max_length=4000)
-    max_tokens: int = Field(default=192, ge=16, le=512)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION)
+    max_tokens: int = Field(default=192, ge=16, le=MAX_OUTPUT_TOKENS)
 
     @field_validator("question")
     @classmethod
@@ -28,8 +29,11 @@ class Decision(BaseModel):
     needs_context: float = Field(ge=0, le=1)
     relevance: dict[str, float] = Field(default_factory=dict)
     model: str
-    input_tokens: int = Field(default=0, ge=0)
+    # None when Jev did not report its usage; the decision itself is still good.
+    input_tokens: int | None = Field(default=0, ge=0)
     duration_ms: float = Field(default=0, ge=0)
+    # Taken from an earlier answer to the same question: no call, no cost.
+    cached: bool = False
     source: Literal["jev", "demo", "rules", "local_qwen"] = "jev"
 
     @model_validator(mode="after")
@@ -46,3 +50,40 @@ class Decision(BaseModel):
         if any(not math.isfinite(s) or not 0 <= s <= 2 for s in self.relevance.values()):
             raise ValueError("Invalid relevance score")
         return self
+
+
+class Source(BaseModel):
+    id: str
+    text: str
+    relevance: float | None = Field(description="Jev's score, 0 to 2; null when the rules chose")
+
+
+class Usage(BaseModel):
+    prompt_tokens: int | None
+    completion_tokens: int | None
+
+
+class Timing(BaseModel):
+    decision_ms: float
+    generation_ms: float
+    total_ms: float
+
+
+class ChatResponse(BaseModel):
+    """An answer and how it came about."""
+
+    mode: Literal["demo", "live"]
+    route: Literal["local_llm", "retrieve", "clarify", "configuration"]
+    policy_reason: str = Field(description="Why this route: accepted, low_confidence, ...")
+    decision: Decision | None = Field(description="Null when no decision was needed or made")
+    sources: list[Source]
+    answer: str
+    truncated: bool = Field(description="The answer reached max_tokens and stops there")
+    usage: Usage
+    timing: Timing
+    estimated_jev_cost_usd: float | None = Field(description="Null when it is not known")
+    generation_model: str | None
+
+
+class ErrorResponse(BaseModel):
+    detail: str

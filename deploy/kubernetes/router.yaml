@@ -1,0 +1,88 @@
+# The router on Kubernetes. It starts in demo mode; for live mode create the Secret first:
+#
+#   kubectl create secret generic jev-router \
+#     --from-literal=TYPESAFE_API_KEY=... --from-literal=ROUTER_API_KEY=... --from-literal=LLM_API_KEY=...
+#
+# and set ROUTER_MODE to live and LLM_BASE_URL to your gateway below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jev-router
+  labels: {app: jev-router}
+data:
+  ROUTER_MODE: demo
+  LLM_BASE_URL: http://inference-gateway:8000/v1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jev-router
+  labels: {app: jev-router}
+spec:
+  # One replica: the request limits, the decision cache and the budget are each process's own.
+  replicas: 1
+  selector:
+    matchLabels: {app: jev-router}
+  template:
+    metadata:
+      labels: {app: jev-router}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8100"}
+    spec:
+      automountServiceAccountToken: false
+      # An answer in progress may take REQUEST_TIMEOUT_SECONDS (45) after the 5 s below.
+      terminationGracePeriodSeconds: 55
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: router
+          image: ghcr.io/sunilmehta-si/jev-inference-router:0.3.0
+          ports: [{name: http, containerPort: 8100}]
+          envFrom:
+            - configMapRef: {name: jev-router}
+            - secretRef: {name: jev-router, optional: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            # The Service stops sending requests a moment after the pod is told to stop.
+            preStop: {sleep: {seconds: 5}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jev-router
+  labels: {app: jev-router}
+spec:
+  selector: {app: jev-router}
+  ports: [{name: http, port: 8100, targetPort: http}]
+---
+# Only pods with the label jev-router-client=true reach the router, Prometheus included.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jev-router
+  labels: {app: jev-router}
+spec:
+  podSelector:
+    matchLabels: {app: jev-router}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {jev-router-client: "true"}
+      ports: [{port: http}]

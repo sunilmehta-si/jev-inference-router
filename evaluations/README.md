@@ -44,10 +44,18 @@ The estimated cost of all 48 Jev calls is $0.00213503 at the documented $0.042 p
 million input tokens. This uses API-reported usage; failed attempts or retries may
 incur charges not present in successful-response usage. Your account terms may differ.
 
+[analysis.md](analysis.md) puts a range on each score and works out what other confidence limits would
+have done with the same decisions. Two things stand out: Jev's own choice was right in all 24 cases, so
+both misses come from the policy's limit, and 24 cases are too few to rank the three systems.
+`python scripts/analyze.py --write` makes the page from `live-results.json`; it calls no model.
+
 ## Reproducibility and interpretation
 
 `live-results.json` records SDK/Python/model versions, thresholds, per-case decisions,
 probabilities, token usage, latency, reversed decisions, and confusion matrices.
+Reports made since 0.3.0 also have the relevance scores and `router_inputs`, a fingerprint of the
+routing instructions, the options and the documents. A test compares it with the inputs of the recorded
+run and fails when they change, since the published results would then be about another router.
 `demo-results.json` uses deterministic fixtures; its scores are not model predictions
 and zero recorded decision timing does not mean zero real computation cost.
 `end-to-end.json` records successful checks for four application routes, including

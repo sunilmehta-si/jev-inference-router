@@ -1,0 +1,67 @@
+# promtool test rules deploy/prometheus/alerts_test.yaml
+rule_files: [alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - name: an outage that lasts alerts, one that the breaker rode out does not
+    interval: 1m
+    input_series:
+      - {series: 'router_jev_circuit_open{instance="a"}', values: "0x5 1x20"}
+      - {series: 'router_jev_circuit_open{instance="b"}', values: "0x5 1x2 0x20"}
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: JevPaused
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "Jev has failed for five minutes; router_jev_failures_total has the reasons"
+  - name: a refused key alerts at once, other failures do not
+    interval: 1m
+    input_series:
+      - {series: 'router_jev_failures_total{reason="auth"}', values: "0x5 1x20"}
+      - {series: 'router_jev_failures_total{reason="timeout"}', values: "0+3x25"}
+      - {series: 'router_jev_failures_total{reason="budget"}', values: "0x25"}
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: JevKeyRefused
+        exp_alerts:
+          - exp_labels: {severity: critical, reason: auth}
+            exp_annotations:
+              summary: "Jev does not accept TYPESAFE_API_KEY"
+      - {eval_time: 7m, alertname: JevBudgetSpent, exp_alerts: []}
+  - name: one answer in five fails
+    interval: 1m
+    input_series:
+      - {series: 'router_generation_failures_total{reason="timeout"}', values: "0+1x30"}
+      - {series: 'router_requests_total{route="local_llm",outcome="ok"}', values: "0+3x30"}
+      - {series: 'router_requests_total{route="retrieve",outcome="ok"}', values: "0+1x30"}
+      - series: 'router_requests_total{route="local_llm",outcome="generation_unavailable"}'
+        values: "0+1x30"
+      - {series: 'router_requests_total{route="clarify",outcome="ok"}', values: "0+50x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LocalModelFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "20% of the questions for the local model fail"
+  - name: one failure on a quiet night does not alert
+    interval: 1m
+    input_series:
+      - {series: 'router_generation_failures_total{reason="timeout"}', values: "0x10 1x20"}
+      - {series: 'router_requests_total{route="local_llm",outcome="ok"}', values: "0x30"}
+      - series: 'router_requests_total{route="local_llm",outcome="generation_unavailable"}'
+        values: "0x10 1x20"
+    alert_rule_test:
+      - {eval_time: 15m, alertname: LocalModelFailing, exp_alerts: []}
+  - name: the router is down
+    interval: 1m
+    input_series:
+      - {series: 'up{job="jev-router"}', values: "1x5 0x20"}
+      - {series: 'up{job="other"}', values: "0x25"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: JevRouterDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: jev-router}
+            exp_annotations:
+              summary: "The router's metrics are unreachable"

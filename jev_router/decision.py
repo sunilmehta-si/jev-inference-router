@@ -2,7 +2,20 @@ import asyncio
 import time
 
 from pydantic import ValidationError
-from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, RetryPolicy, Score, TypeSafeError
+from typesafe_sdk import (
+    AsyncTypeSafeClient,
+    Choice,
+    Noul,
+    RetryPolicy,
+    Score,
+    TypeSafeAPIConnectionError,
+    TypeSafeAPIResponseValidationError,
+    TypeSafeAuthenticationError,
+    TypeSafeError,
+    TypeSafeInternalServerError,
+    TypeSafePermissionDeniedError,
+    TypeSafeRateLimitError,
+)
 
 from .models import Decision
 
@@ -50,18 +63,54 @@ def questions(documents, reverse=False):
 
 
 class DecisionUnavailable(Exception):
-    """Sanitized upstream failure; no response bodies or secrets exposed."""
+    """Sanitized upstream failure: one of REASONS; no response bodies or secrets exposed."""
+
+    REASONS = (
+        "auth",
+        "rate_limited",
+        "timeout",
+        "unreachable",
+        "upstream_error",
+        "rejected",
+        "invalid_response",
+        "circuit_open",
+        "budget",
+    )
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def failure_reason(exc):
+    """The reason for an exception, the most specific first: the SDK's timeout is also its
+    connection error, and its validation error is also its API error."""
+    for kinds, reason in (
+        ((TypeSafeAuthenticationError, TypeSafePermissionDeniedError), "auth"),
+        (TypeSafeRateLimitError, "rate_limited"),
+        (TimeoutError, "timeout"),
+        (TypeSafeAPIConnectionError, "unreachable"),
+        (TypeSafeInternalServerError, "upstream_error"),
+        (TypeSafeAPIResponseValidationError, "invalid_response"),
+        (TypeSafeError, "rejected"),
+    ):
+        if isinstance(exc, kinds):
+            return reason
+    return "invalid_response"
 
 
 class JevDecider:
-    def __init__(self, settings, client=None):
+    def __init__(self, settings, client=None, transport=None):
         self.settings = settings
         self.client = client or AsyncTypeSafeClient(
             api_key=settings.typesafe_key,
             base_url="https://api.typesafe.ai",
             model=settings.typesafe_model,
             timeout=settings.decision_timeout,
-            retry=RetryPolicy(max_retries=1, backoff_max=0.2),
+            # A retry that Jev asks for later than the deadline could never be used, so the SDK
+            # gives up at once instead of sleeping until the deadline.
+            retry=RetryPolicy(max_retries=1, backoff_max=0.2, timeout=settings.decision_timeout),
+            transport=transport,
         )
 
     async def close(self):
@@ -90,7 +139,7 @@ class JevDecider:
                 duration_ms=(time.perf_counter() - start) * 1000,
             )
         except (TypeSafeError, TimeoutError, ValidationError, KeyError, ValueError) as exc:
-            raise DecisionUnavailable("Jev decision unavailable") from exc
+            raise DecisionUnavailable(failure_reason(exc)) from exc
 
 
 def rule_route(question):
@@ -139,16 +188,3 @@ class DemoDecider:
             model="deterministic-demo-fixture",
             source="demo",
         )
-
-
-def effective_route(decision, documents, threshold):
-    if decision.confidence < threshold:
-        return "clarify", "low_confidence", []
-    if decision.needs_context >= 0.65:
-        return "clarify", "needs_context", []
-    if decision.selected_route == "retrieve":
-        relevant = [d for d in documents if decision.relevance.get(d["id"], 0) >= 1.2]
-        if not relevant:
-            return "clarify", "no_relevant_document", []
-        return "retrieve", "accepted", relevant
-    return decision.selected_route, "accepted", []

@@ -1,67 +1,28 @@
 import asyncio
 import secrets
-import time
-from collections import deque
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
-from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
-
-from .config import Settings
-from .decision import DecisionUnavailable, DemoDecider, JevDecider, effective_route
-from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
-from .models import ChatRequest
-from .retrieval import Knowledge
-
-CLARIFY = (
-    "Please provide the specific service, goal, error message, and relevant context. "
-    "This application can explain and recommend steps; it does not execute infrastructure changes."
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
 )
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
 
-
-class BodyLimit:
-    def __init__(self, app, limit=16384):
-        self.app, self.limit = app, limit
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST":
-            return await self.app(scope, receive, send)
-        chunks, size = [], 0
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            size += len(message.get("body", b""))
-            if size > self.limit:
-                return await JSONResponse({"detail": "Request body exceeds 16 KiB"}, 413)(
-                    scope, receive, send
-                )
-            chunks.append(message)
-            if not message.get("more_body"):
-                break
-
-        async def replay():
-            if chunks:
-                return chunks.pop(0)
-            return await receive()
-
-        await self.app(scope, replay, send)
-
-
-def configuration_answer(question, settings):
-    text = question.lower().rstrip("?. ")
-    if text in {
-        "what is the router output token limit",
-        "what is this router's output token limit",
-    }:
-        return "This router accepts a maximum of 512 output tokens per request."
-    if text in {"what port does this router use", "where is this router's ui"}:
-        return "The default local UI is http://127.0.0.1:8100/."
-    if text in {"what mode is this router running in", "what is the router mode"}:
-        return f"This router is running in {settings.mode} mode."
-    return None
+from . import __version__, accesslog, openai_api
+from .config import Settings
+from .decision import DemoDecider, JevDecider
+from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
+from .guards import guarded
+from .limits import Limits
+from .metrics import Metrics
+from .models import MAX_OUTPUT_TOKENS, ChatRequest, ChatResponse, ErrorResponse
+from .pipeline import Pipeline
+from .streaming import TOO_SLOW, TurnResponse, events, json_lines
+from .turn import Turn
+from .web import BodyLimit, ClientGone, SecurityHeaders, docs_page, while_connected
 
 
 def create_app(settings=None, decider=None, generator=None):
@@ -70,49 +31,61 @@ def create_app(settings=None, decider=None, generator=None):
     generator = generator or (
         LocalGenerator(settings) if settings.mode == "live" else DemoGenerator()
     )
-    knowledge = Knowledge()
-    registry = CollectorRegistry()
-    requests = Counter(
-        "router_requests_total", "Completed requests", ["route", "outcome"], registry=registry
-    )
-    latency = Histogram("router_request_seconds", "Total request latency", registry=registry)
-    decision_latency = Histogram("router_decision_seconds", "Decision latency", registry=registry)
-    input_tokens = Counter(
-        "router_jev_input_tokens_total", "Jev billable input tokens", registry=registry
-    )
-    state = {"active": 0}
-    arrivals = deque()
+    metrics = Metrics()
+    if settings.mode == "live":
+        decider = guarded(decider, metrics, settings)
+    pipeline = Pipeline(settings, decider, generator, metrics)
+    limits = Limits(settings.requests_per_minute, settings.max_active)
 
     @asynccontextmanager
     async def lifespan(app):
         yield
-        await decider.close()
-        await generator.close()
+        await pipeline.close()
 
-    app = FastAPI(title="Jev Inference Router", version="0.2.0", lifespan=lifespan)
-    app.add_middleware(BodyLimit)
+    app = FastAPI(
+        title="Jev Inference Router",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.add_middleware(BodyLimit, rejected=metrics.rejected)
+    app.add_middleware(SecurityHeaders)
+    accesslog.configure()
+    app.add_middleware(accesslog.AccessLog)
 
-    @app.middleware("http")
-    async def security_headers(request, call_next):
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
-        )
-        return response
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        metrics.rejected.labels("invalid").inc()
+        if request.url.path.startswith("/v1/"):
+            first = exc.errors()[0]
+            where = ".".join(str(part) for part in first["loc"] if part != "body")
+            return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
+        return await request_validation_exception_handler(request, exc)
 
-    def authenticate(request):
+    @app.exception_handler(HTTPException)
+    async def refused(request, exc):
+        if request.url.path.startswith("/v1/"):
+            return openai_api.error(exc.status_code, exc.detail, exc.headers)
+        return await http_exception_handler(request, exc)
+
+    def authenticate(request: Request):
         if settings.router_key:
             expected = "Bearer " + settings.router_key
             actual = request.headers.get("authorization", "")
             if not secrets.compare_digest(actual.encode(), expected.encode()):
+                metrics.rejected.labels("auth").inc()
                 raise HTTPException(401, "Invalid router API key")
 
     @app.get("/healthz")
     async def health():
         return {"status": "ok", "mode": settings.mode}
+
+    @app.get("/readyz")
+    async def ready():
+        is_ready, details = await pipeline.readiness()
+        status = {"status": "ready" if is_ready else "not ready"} | details
+        return JSONResponse(status, 200 if is_ready else 503)
 
     @app.get("/api/config")
     async def config():
@@ -122,12 +95,18 @@ def create_app(settings=None, decider=None, generator=None):
             "jev_model": settings.typesafe_model,
             "llm_model": settings.llm_model,
             "confidence_min": settings.confidence_min,
-            "max_output_tokens": 512,
+            "needs_context_max": settings.needs_context_max,
+            "relevance_min": settings.relevance_min,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
         }
 
     @app.get("/metrics")
-    async def metrics():
-        return Response(generate_latest(registry), media_type="text/plain; version=0.0.4")
+    async def prometheus():
+        return Response(metrics.render(), media_type="text/plain; version=0.0.4")
+
+    @app.get("/docs", include_in_schema=False)
+    async def docs():
+        return docs_page("Jev Inference Router")
 
     @app.get("/")
     async def index():
@@ -144,101 +123,63 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(404)
         return FileResponse(str(files("jev_router").joinpath("static", name)))
 
-    @app.post("/api/chat")
-    async def chat(payload: ChatRequest, request: Request):
-        authenticate(request)
-        now = time.monotonic()
-        while arrivals and arrivals[0] < now - 60:
-            arrivals.popleft()
-        if len(arrivals) >= 30:
-            raise HTTPException(
-                429, "Thirty requests per minute allowed", headers={"Retry-After": "60"}
-            )
-        if state["active"] >= 4:
-            raise HTTPException(
-                429, "Four requests are already active", headers={"Retry-After": "2"}
-            )
-        arrivals.append(now)
-        state["active"] += 1
-        start = time.perf_counter()
-        route, outcome = "clarify", "error"
+    async def whole_answer(payload, request):
+        """The answer as one dictionary, or None when the client left before it was ready."""
+        turn = Turn(request, limits, metrics)
         try:
             async with asyncio.timeout(settings.request_timeout):
-                answer = configuration_answer(payload.question, settings)
-                if answer:
-                    route, outcome = "configuration", "ok"
-                    return {
-                        "mode": settings.mode,
-                        "route": route,
-                        "policy_reason": "deterministic_allowlist",
-                        "decision": None,
-                        "sources": [],
-                        "answer": answer,
-                        "timing": {"decision_ms": 0, "generation_ms": 0, "total_ms": 0},
-                        "estimated_jev_cost_usd": 0,
-                        "generation_model": None,
-                    }
-                documents = knowledge.search(payload.question)
-                try:
-                    decision = await decider.decide(payload.question, documents)
-                except DecisionUnavailable:
-                    outcome = "decision_unavailable"
-                    return {
-                        "mode": settings.mode,
-                        "route": "clarify",
-                        "decision": None,
-                        "policy_reason": outcome,
-                        "sources": [],
-                        "answer": "Jev is unavailable. Retry later; no decision was accepted.",
-                        "timing": {"total_ms": round((time.perf_counter() - start) * 1000, 2)},
-                        "estimated_jev_cost_usd": None,
-                        "generation_model": None,
-                    }
-                decision_latency.observe(decision.duration_ms / 1000)
-                if decision.source == "jev":
-                    input_tokens.inc(decision.input_tokens)
-                route, reason, relevant = effective_route(
-                    decision, documents, settings.confidence_min
-                )
-                generated_at = time.perf_counter()
-                if route == "clarify":
-                    answer = CLARIFY
-                else:
-                    answer = await generator.answer(payload.question, relevant, payload.max_tokens)
-                outcome = "ok"
-                return {
-                    "mode": settings.mode,
-                    "route": route,
-                    "policy_reason": reason,
-                    "decision": decision.model_dump(),
-                    "sources": [
-                        {"id": d["id"], "text": d["text"], "relevance": decision.relevance[d["id"]]}
-                        for d in relevant
-                    ],
-                    "answer": answer,
-                    "timing": {
-                        "decision_ms": round(decision.duration_ms, 2),
-                        "generation_ms": round((time.perf_counter() - generated_at) * 1000, 2),
-                        "total_ms": round((time.perf_counter() - start) * 1000, 2),
-                    },
-                    "estimated_jev_cost_usd": round(decision.input_tokens * 0.042 / 1_000_000, 9),
-                    "generation_model": (
-                        settings.llm_model if settings.mode == "live" else "offline-demo"
-                    )
-                    if route != "clarify"
-                    else None,
-                }
-        except GenerationUnavailable:
-            outcome = "generation_unavailable"
-            raise HTTPException(
-                503, "Local Qwen gateway unavailable. Check port 8000 and LLM_API_KEY."
-            ) from None
+                plan = await while_connected(request, pipeline.plan(payload.question))
+                turn.planned(plan)
+                answer = pipeline.answer(plan, payload, turn.started)
+                result = await while_connected(request, answer)
+                turn.outcome = plan.outcome
+                return result
+        except GenerationUnavailable as failure:
+            turn.outcome = "generation_unavailable"
+            wait = {"Retry-After": failure.retry_after} if failure.retry_after else None
+            raise HTTPException(503, failure.message, headers=wait) from None
+        except ClientGone:
+            turn.outcome = "client_gone"
+            return None
         except TimeoutError:
-            outcome = "timeout"
-            raise HTTPException(504, "Request exceeded its time budget") from None
+            turn.outcome = "timeout"
+            raise HTTPException(504, TOO_SLOW) from None
         finally:
-            state["active"] -= 1
-            requests.labels(route, outcome).inc()
-            latency.observe(time.perf_counter() - start)
+            turn.end()
+
+    errors = {code: {"model": ErrorResponse} for code in (401, 408, 413, 429, 503, 504)}
+
+    @app.post(
+        "/api/chat",
+        dependencies=[Depends(authenticate)],
+        response_model=ChatResponse,
+        responses=errors,
+    )
+    async def chat(payload: ChatRequest, request: Request):
+        return await whole_answer(payload, request) or Response(status_code=499)
+
+    @app.post("/api/chat/stream", dependencies=[Depends(authenticate)])
+    async def chat_stream(payload: ChatRequest, request: Request):
+        """One JSON object a line: `decision`, then `text` pieces, then `done` or `error`."""
+        turn = Turn(request, limits, metrics)
+        body = json_lines(events(turn, pipeline, payload, settings.request_timeout))
+        return TurnResponse(turn, body, "application/x-ndjson")
+
+    @app.get("/v1/models", dependencies=[Depends(authenticate)])
+    async def models():
+        model = {"id": openai_api.MODEL, "object": "model", "owned_by": "jev-inference-router"}
+        return {"object": "list", "data": [model]}
+
+    @app.post("/v1/chat/completions", dependencies=[Depends(authenticate)])
+    async def chat_completions(payload: openai_api.CompletionRequest, request: Request):
+        """The OpenAI chat API, for one user message at a time."""
+        request_id = request.state.request_id
+        if payload.stream:
+            turn = Turn(request, limits, metrics)
+            answer = events(turn, pipeline, payload.question, settings.request_timeout)
+            body = openai_api.chunks(answer, request_id, payload.with_usage)
+            return TurnResponse(turn, body, "text/event-stream")
+        result = await whole_answer(payload.question, request)
+        return openai_api.completion(result, request_id) if result else Response(status_code=499)
 
     return app

@@ -5,7 +5,7 @@ import pytest
 
 from jev_router.app import create_app
 from jev_router.config import Settings
-from jev_router.decision import DecisionUnavailable, DemoDecider, effective_route
+from jev_router.decision import DecisionUnavailable, DemoDecider
 from jev_router.generation import DemoGenerator, LocalGenerator
 from jev_router.models import Decision
 
@@ -20,19 +20,6 @@ def decision(**overrides):
         source="demo",
     )
     return Decision(**(values | overrides))
-
-
-def test_uncertainty_and_retrieval_gate():
-    assert effective_route(decision(confidence=0.2), [], 0.65)[1] == "low_confidence"
-    assert effective_route(decision(needs_context=0.8), [], 0.65)[1] == "needs_context"
-    d = decision(
-        selected_route="retrieve", probabilities={"local_llm": 0, "retrieve": 1, "clarify": 0}
-    )
-    assert effective_route(d, [], 0.65)[1] == "no_relevant_document"
-    assert (
-        effective_route(d.model_copy(update={"relevance": {"a": 2}}), [{"id": "a"}], 0.65)[0]
-        == "retrieve"
-    )
 
 
 @pytest.mark.parametrize(
@@ -99,7 +86,7 @@ async def test_demo_routes_and_limits():
 
 class Unavailable(DemoDecider):
     async def decide(self, *args):
-        raise DecisionUnavailable("raw credential should never appear")
+        raise DecisionUnavailable("auth")
 
 
 @pytest.mark.asyncio
@@ -111,7 +98,6 @@ async def test_upstream_failure_is_sanitized():
         response = await client.post("/api/chat", json={"question": "Explain Linux"})
         assert response.json()["policy_reason"] == "decision_unavailable"
         assert response.json()["decision"] is None
-        assert "raw credential" not in response.text
 
 
 @pytest.mark.asyncio
@@ -155,6 +141,19 @@ async def test_deadline_cancels_work_and_releases_capacity():
 
 
 @pytest.mark.asyncio
+async def test_the_limits_come_from_the_settings():
+    app = create_app(Settings(requests_per_minute=2), DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        codes = [
+            (await client.post("/api/chat", json={"question": "hello"})).status_code
+            for _ in range(3)
+        ]
+    assert codes == [200, 200, 429]
+
+
+@pytest.mark.asyncio
 async def test_inflight_limit():
     class Blocked(DemoDecider):
         async def decide(self, *args):
@@ -176,3 +175,15 @@ async def test_inflight_limit():
         ).status_code == 429
         event.set()
         assert all(r.status_code == 200 for r in await asyncio.gather(*jobs))
+
+
+@pytest.mark.asyncio
+async def test_a_caller_without_the_key_learns_nothing_about_the_request_format():
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.post("/api/chat", json={"question": "", "unknown": 1})
+        assert response.status_code == 401
+        assert response.json() == {"detail": "Invalid router API key"}

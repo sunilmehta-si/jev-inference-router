@@ -1,9 +1,12 @@
+import time
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable, JevDecider
+from jev_router.pricing import cost_usd
 
 
 class StubClient:
@@ -50,3 +53,109 @@ async def test_missing_sdk_answer_fails_closed():
     decider = JevDecider(Settings(), StubClient(missing=True))
     with pytest.raises(DecisionUnavailable):
         await decider.decide("Explain Linux", [{"id": "source", "text": "Text"}])
+
+
+def upstream(*answers):
+    """The real SDK client over a fake network that gives these answers in turn."""
+    calls, answers = [], list(answers)
+
+    def handler(request):
+        calls.append(request)
+        return answers.pop(0)
+
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    return JevDecider(settings, transport=httpx2.MockTransport(handler)), calls
+
+
+ANSWER = {
+    "model": "jev-1.13.0",
+    "usage": {"input_tokens": 400, "output_tokens": 0},
+    "answers": {
+        "route": {
+            "type": "choice",
+            "choice": "local_llm",
+            "probabilities": {"local_llm": 0.9, "retrieve": 0.06, "clarify": 0.04},
+            "confidence": 0.8,
+        },
+        "needs_context": {"type": "noul", "noul": 0.1},
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_a_short_retry_after_is_honoured_once():
+    decider, calls = upstream(
+        httpx2.Response(503, headers={"retry-after-ms": "10"}), httpx2.Response(200, json=ANSWER)
+    )
+    assert (await decider.decide("Explain Linux", [])).confidence == 0.8
+    assert len(calls) == 2
+    await decider.close()
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_past_the_deadline_fails_at_once():
+    decider, calls = upstream(httpx2.Response(429, headers={"retry-after": "20"}))
+    start = time.perf_counter()
+    with pytest.raises(DecisionUnavailable):
+        await decider.decide("Explain Linux", [])
+    assert time.perf_counter() - start < 1 and len(calls) == 1
+    await decider.close()
+
+
+@pytest.mark.asyncio
+async def test_a_decision_without_reported_usage_is_still_a_decision():
+    decider, _ = upstream(httpx2.Response(200, json=ANSWER | {"usage": {}}))
+    decision = await decider.decide("Explain Linux", [])
+    assert decision.selected_route == "local_llm" and decision.input_tokens is None
+    await decider.close()
+
+
+def test_an_unknown_cost_is_not_zero():
+    assert cost_usd(None) is None and cost_usd(0) == 0
+    # The published cost of the 48 recorded calls.
+    assert round(cost_usd(25417 * 2), 8) == 0.00213503
+
+
+def refuse(request):
+    raise httpx2.ConnectError("no route to secret-host")
+
+
+def stall(request):
+    raise httpx2.ReadTimeout("slow")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("network", "reason"),
+    [
+        (lambda r: httpx2.Response(401, json={"error": "key secret"}), "auth"),
+        (lambda r: httpx2.Response(403), "auth"),
+        (lambda r: httpx2.Response(429), "rate_limited"),
+        (lambda r: httpx2.Response(500, text="secret stack"), "upstream_error"),
+        (lambda r: httpx2.Response(422, json={"error": "secret"}), "rejected"),
+        (lambda r: httpx2.Response(200, text="not json"), "invalid_response"),
+        (lambda r: httpx2.Response(200, json={"answers": {}}), "invalid_response"),
+        # A distribution the router does not accept: the choice is not the most likely option.
+        (
+            lambda r: httpx2.Response(
+                200,
+                json=ANSWER
+                | {
+                    "answers": ANSWER["answers"]
+                    | {"route": ANSWER["answers"]["route"] | {"choice": "clarify"}}
+                },
+            ),
+            "invalid_response",
+        ),
+        (refuse, "unreachable"),
+        (stall, "timeout"),
+    ],
+)
+async def test_every_jev_failure_has_a_reason_and_keeps_the_details_out(network, reason):
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    decider = JevDecider(settings, transport=httpx2.MockTransport(network))
+    with pytest.raises(DecisionUnavailable) as failure:
+        await decider.decide("Explain Linux", [])
+    assert failure.value.reason == reason and reason in DecisionUnavailable.REASONS
+    assert "secret" not in str(failure.value)
+    await decider.close()

@@ -1,12 +1,47 @@
+import math
 import os
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
+
+# Each setting and the environment variable that sets it. A variable that is unset or blank
+# leaves the default below.
+VARIABLES = {
+    "mode": "ROUTER_MODE",
+    "host": "ROUTER_HOST",
+    "port": "ROUTER_PORT",
+    "typesafe_key": "TYPESAFE_API_KEY",
+    "router_key": "ROUTER_API_KEY",
+    "llm_key": "LLM_API_KEY",
+    "typesafe_model": "TYPESAFE_MODEL",
+    "llm_model": "LLM_MODEL",
+    "llm_url": "LLM_BASE_URL",
+    "confidence_min": "ROUTE_CONFIDENCE_MIN",
+    "needs_context_max": "ROUTE_NEEDS_CONTEXT_MAX",
+    "relevance_min": "ROUTE_RELEVANCE_MIN",
+    "fallback": "ROUTER_FALLBACK",
+    "decision_timeout": "DECISION_TIMEOUT_SECONDS",
+    "request_timeout": "REQUEST_TIMEOUT_SECONDS",
+    "daily_budget_usd": "JEV_DAILY_BUDGET_USD",
+    "cache_entries": "ROUTER_CACHE_ENTRIES",
+    "cache_seconds": "ROUTER_CACHE_SECONDS",
+    "breaker_failures": "JEV_BREAKER_FAILURES",
+    "breaker_seconds": "JEV_BREAKER_SECONDS",
+    "requests_per_minute": "ROUTER_REQUESTS_PER_MINUTE",
+    "max_active": "ROUTER_MAX_ACTIVE",
+}
+
+
+class ConfigError(ValueError):
+    """Everything wrong with the configuration, by variable name and never by value."""
 
 
 @dataclass(frozen=True)
 class Settings:
     mode: str = "demo"
+    host: str = "127.0.0.1"
+    port: int = 8100
     typesafe_key: str = field(default="", repr=False)
     router_key: str = field(default="", repr=False)
     llm_key: str = field(default="", repr=False)
@@ -14,29 +49,73 @@ class Settings:
     llm_model: str = "mlx-community/Qwen2.5-7B-Instruct-4bit"
     llm_url: str = "http://127.0.0.1:8000/v1"
     confidence_min: float = 0.65
-    decision_timeout: float = 8
-    request_timeout: float = 45
+    needs_context_max: float = 0.65
+    relevance_min: float = 1.2
+    fallback: str = "clarify"
+    decision_timeout: float = 8.0
+    request_timeout: float = 45.0
+    daily_budget_usd: float = 0.0
+    cache_entries: int = 500
+    cache_seconds: float = 600.0
+    breaker_failures: int = 5
+    breaker_seconds: float = 30.0
+    requests_per_minute: int = 30
+    max_active: int = 4
 
     def __post_init__(self):
+        problems = list(self.problems())
+        if problems:
+            raise ConfigError("; ".join(problems))
+
+    def problems(self):
         if self.mode not in {"demo", "live"}:
-            raise ValueError("ROUTER_MODE must be demo or live")
-        if not 0 <= self.confidence_min <= 1:
-            raise ValueError("ROUTE_CONFIDENCE_MIN must be between 0 and 1")
+            yield "ROUTER_MODE must be demo or live"
+        if not 1 <= self.port <= 65535:
+            yield "ROUTER_PORT must be between 1 and 65535"
+        if self.fallback not in {"clarify", "rules"}:
+            yield "ROUTER_FALLBACK must be clarify or rules"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):
-            raise ValueError("Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY")
+            yield "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
+        for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):
+            if not 0 <= getattr(self, name) <= top:
+                yield f"{VARIABLES[name]} must be between 0 and {top}"
+        for name in ("decision_timeout", "request_timeout", "breaker_seconds", "cache_seconds"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value > 0):
+                yield f"{VARIABLES[name]} must be a positive number of seconds"
+        for name in ("requests_per_minute", "max_active", "breaker_failures"):
+            if getattr(self, name) < 1:
+                yield f"{VARIABLES[name]} must be at least 1"
+        if not (math.isfinite(self.daily_budget_usd) and self.daily_budget_usd >= 0):
+            yield "JEV_DAILY_BUDGET_USD must be 0 (no budget) or an amount in dollars"
+        if self.cache_entries < 0:
+            yield "ROUTER_CACHE_ENTRIES must be 0 (no cache) or more"
+        url = urlsplit(self.llm_url)
+        if url.scheme not in {"http", "https"} or not url.hostname:
+            yield "LLM_BASE_URL must be an http:// or https:// address"
 
     @classmethod
     def from_env(cls):
         load_dotenv()
         # Prevent SDK debug logging of user inputs and responses.
         os.environ["TYPESAFE_LOG_LEVEL"] = "off"
-        return cls(
-            mode=os.getenv("ROUTER_MODE", "demo"),
-            typesafe_key=os.getenv("TYPESAFE_API_KEY", ""),
-            router_key=os.getenv("ROUTER_API_KEY", ""),
-            llm_key=os.getenv("LLM_API_KEY", ""),
-            typesafe_model=os.getenv("TYPESAFE_MODEL", "jev-1.13.0"),
-            llm_model=os.getenv("LLM_MODEL", "mlx-community/Qwen2.5-7B-Instruct-4bit"),
-            llm_url=os.getenv("LLM_BASE_URL", "http://127.0.0.1:8000/v1").rstrip("/"),
-            confidence_min=float(os.getenv("ROUTE_CONFIDENCE_MIN", "0.65")),
-        )
+        values, problems = {}, []
+        for name, variable in VARIABLES.items():
+            text = os.getenv(variable, "").strip()
+            if not text:
+                continue
+            kind = type(getattr(cls, name))
+            try:
+                values[name] = kind(text)
+            except ValueError:
+                noun = "a whole number" if kind is int else "a number"
+                problems.append(f"{variable} must be {noun}")
+        if "llm_url" in values:
+            values["llm_url"] = values["llm_url"].rstrip("/")
+        try:
+            settings = cls(**values)
+        except ConfigError as exc:
+            problems.append(str(exc))
+        if problems:
+            raise ConfigError("; ".join(problems))
+        return settings

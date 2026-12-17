@@ -56,6 +56,14 @@ class Plan:
     # Why Jev gave no decision, when it was needed and there is none.
     failure: str | None = None
 
+    def log_fields(self):
+        fields = {"route": self.route, "reason": self.reason, "decision_ms": self.decision_ms}
+        if self.decision:
+            fields |= {"confidence": self.decision.confidence, "cached": self.decision.cached}
+        if self.failure:
+            fields["jev_failure"] = self.failure
+        return fields
+
 
 class Pipeline:
     def __init__(self, settings, decider, generator, metrics):

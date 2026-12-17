@@ -9,7 +9,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from . import __version__
+from . import __version__, accesslog
 from .config import Settings
 from .decision import DemoDecider, JevDecider
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
@@ -47,6 +47,8 @@ def create_app(settings=None, decider=None, generator=None):
     )
     app.add_middleware(BodyLimit, rejected=metrics.rejected)
     app.add_middleware(SecurityHeaders)
+    accesslog.configure()
+    app.add_middleware(accesslog.AccessLog)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
@@ -122,6 +124,7 @@ def create_app(settings=None, decider=None, generator=None):
             async with asyncio.timeout(settings.request_timeout):
                 plan = await while_connected(request, pipeline.plan(payload.question))
                 route = plan.route
+                request.state.log |= plan.log_fields()
                 result = await while_connected(request, pipeline.answer(plan, payload, start))
                 outcome = plan.outcome
                 return result
@@ -137,6 +140,7 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(504, "Request exceeded its time budget") from None
         finally:
             limits.leave()
+            request.state.log["outcome"] = outcome
             metrics.requests.labels(route, outcome).inc()
             metrics.latency.observe(time.perf_counter() - start)
 

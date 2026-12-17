@@ -1,11 +1,12 @@
 import asyncio
+from datetime import date
 
 import pytest
 from test_pipeline import Decider, decision
 
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable
-from jev_router.guards import Breaker, Cache, guarded
+from jev_router.guards import Breaker, Budget, Cache, guarded
 from jev_router.metrics import Metrics
 
 
@@ -109,3 +110,30 @@ def test_the_settings_choose_the_guards():
     jev = Decider(decision())
     assert isinstance(guarded(jev, Metrics(), Settings()), Cache)
     assert isinstance(guarded(jev, Metrics(), Settings(cache_entries=0)), Breaker)
+
+
+@pytest.mark.asyncio
+async def test_the_budget_stops_the_calls_until_the_next_day():
+    day = [date(2026, 12, 17)]
+    # One million tokens cost $0.042.
+    jev, metrics = Decider(decision(input_tokens=1_000_000)), Metrics()
+    budget = Budget(jev, metrics, usd=0.08, today=lambda: day[0])
+    assert await ask(budget, 4) == ["ok", "ok", "budget", "budget"]
+    assert jev.calls == 2
+    assert "router_jev_spent_today_usd 0.084" in metrics.render().decode()
+    day[0] = date(2026, 12, 18)
+    assert await ask(budget) == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_a_call_of_unknown_cost_counts_as_the_dearest_so_far():
+    jev = Decider(decision(input_tokens=1_000_000))
+    budget = Budget(jev, Metrics(), usd=0.08)
+    await ask(budget)
+    jev.result = decision(input_tokens=None)
+    assert await ask(budget, 2) == ["ok", "budget"]
+
+
+def test_a_remembered_decision_does_not_touch_the_budget():
+    guards = guarded(Decider(decision()), Metrics(), Settings(daily_budget_usd=1))
+    assert [type(g) for g in (guards, guards.inner, guards.inner.inner)] == [Cache, Budget, Breaker]

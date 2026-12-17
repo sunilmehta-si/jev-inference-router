@@ -52,6 +52,8 @@ class Plan:
     decision: object = None
     documents: list = field(default_factory=list)
     decision_ms: float = 0
+    # Why Jev gave no decision, when it was needed and there is none.
+    failure: str | None = None
 
 
 class Pipeline:
@@ -76,7 +78,9 @@ class Pipeline:
         except DecisionUnavailable as failure:
             self.metrics.decision_failures.labels(failure.reason).inc()
             plan = self.without_decision(question, documents)
-            plan.decision_ms = elapsed_ms(started)
+            if failure.reason == "budget" and plan.outcome == "decision_unavailable":
+                plan.text = "Today's budget for Jev is used up. It starts again at 00:00 UTC."
+            plan.decision_ms, plan.failure = elapsed_ms(started), failure.reason
             return plan
         if not decision.cached:
             self.metrics.decision_latency.observe(decision.duration_ms / 1000)
@@ -142,8 +146,8 @@ class Pipeline:
     def cost(self, plan):
         if plan.decision:
             return cost_usd(plan.decision.input_tokens)
-        # No call was made for a fixed answer. A failed call may still have been billed.
-        return 0 if plan.outcome == "ok" else None
+        # No call was made, or one failed and may still have been billed.
+        return 0 if plan.failure in (None, "circuit_open", "budget") else None
 
     async def generate(self, payload, plan):
         try:

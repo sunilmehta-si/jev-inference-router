@@ -79,3 +79,12 @@ async def test_how_often_the_free_rules_agree_with_jev_is_counted():
         f'{name}{{agree="yes"}} 0.0',
         f'{name}{{agree="no"}} 0.0',
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_spent_budget_is_not_called_an_outage():
+    plan = await pipeline(DecisionUnavailable("budget")).plan("Explain Linux")
+    assert "budget" in plan.text and "00:00 UTC" in plan.text
+    free = pipeline(DecisionUnavailable("budget"))
+    blocked = free.describe(await free.plan("Explain Linux"))
+    assert blocked["estimated_jev_cost_usd"] == 0, "no call was made"

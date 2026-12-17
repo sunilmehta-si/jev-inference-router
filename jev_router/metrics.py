@@ -31,6 +31,11 @@ class Metrics:
         )
         for agree in ("yes", "no"):
             self.rules_agree.labels(agree)
+        self.spent_today = Gauge(
+            "router_jev_spent_today_usd",
+            "Estimated cost of today's Jev calls, counted while a daily budget is set",
+            registry=self.registry,
+        )
         self.cache = self.counter(
             "router_decision_cache_total",
             "Questions whose decision was remembered, or not",

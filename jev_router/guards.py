@@ -3,8 +3,10 @@
 import hashlib
 import time
 from collections import OrderedDict
+from datetime import UTC, datetime
 
 from .decision import DecisionUnavailable
+from .pricing import cost_usd
 
 
 class Guard:
@@ -83,9 +85,35 @@ class Cache(Guard):
         return decision
 
 
+class Budget(Guard):
+    """Stops asking Jev once the day's calls (UTC) have cost `usd`, until the next day.
+
+    The cost is the one Jev reports, at the public price, counted by this process since it
+    started. A call that reports no tokens counts as much as the dearest one so far."""
+
+    def __init__(self, inner, metrics, usd, today=lambda: datetime.now(UTC).date()):
+        super().__init__(inner, metrics)
+        self.usd, self.today = usd, today
+        self.day, self.spent, self.dearest = today(), 0.0, 0.0
+
+    async def decide(self, question, documents, reverse=False):
+        if self.today() != self.day:
+            self.day, self.spent = self.today(), 0.0
+        if self.spent >= self.usd:
+            raise DecisionUnavailable("budget")
+        decision = await self.inner.decide(question, documents, reverse)
+        cost = cost_usd(decision.input_tokens)
+        self.dearest = max(self.dearest, cost or 0.0)
+        self.spent += self.dearest if cost is None else cost
+        self.metrics.spent_today.set(self.spent)
+        return decision
+
+
 def guarded(decider, metrics, settings):
     """`decider` behind the guards the settings ask for. A remembered decision passes none."""
     decider = Breaker(decider, metrics, settings.breaker_failures, settings.breaker_seconds)
+    if settings.daily_budget_usd:
+        decider = Budget(decider, metrics, settings.daily_budget_usd)
     if settings.cache_entries:
         decider = Cache(decider, metrics, settings.cache_entries, settings.cache_seconds)
     return decider

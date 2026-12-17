@@ -21,6 +21,7 @@ VARIABLES = {
     "fallback": "ROUTER_FALLBACK",
     "decision_timeout": "DECISION_TIMEOUT_SECONDS",
     "request_timeout": "REQUEST_TIMEOUT_SECONDS",
+    "daily_budget_usd": "JEV_DAILY_BUDGET_USD",
     "cache_entries": "ROUTER_CACHE_ENTRIES",
     "cache_seconds": "ROUTER_CACHE_SECONDS",
     "breaker_failures": "JEV_BREAKER_FAILURES",
@@ -49,6 +50,7 @@ class Settings:
     fallback: str = "clarify"
     decision_timeout: float = 8.0
     request_timeout: float = 45.0
+    daily_budget_usd: float = 0.0
     cache_entries: int = 500
     cache_seconds: float = 600.0
     breaker_failures: int = 5
@@ -78,6 +80,8 @@ class Settings:
         for name in ("requests_per_minute", "max_active", "breaker_failures"):
             if getattr(self, name) < 1:
                 yield f"{VARIABLES[name]} must be at least 1"
+        if not (math.isfinite(self.daily_budget_usd) and self.daily_budget_usd >= 0):
+            yield "JEV_DAILY_BUDGET_USD must be 0 (no budget) or an amount in dollars"
         if self.cache_entries < 0:
             yield "ROUTER_CACHE_ENTRIES must be 0 (no cache) or more"
         url = urlsplit(self.llm_url)

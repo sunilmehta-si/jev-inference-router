@@ -74,6 +74,7 @@ class DecisionUnavailable(Exception):
         "rejected",
         "invalid_response",
         "circuit_open",
+        "budget",
     )
 
     def __init__(self, reason):

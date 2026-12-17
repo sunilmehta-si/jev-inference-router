@@ -54,9 +54,10 @@ async def left(client, count):
 async def test_hanging_up_frees_the_only_slot_streamed_or_not(server):
     question = {"json": {"question": "Explain Linux"}}
     async with server.stream("POST", "/api/chat/stream", **question) as response:
-        async for line in response.aiter_lines():
-            if json.loads(line)["type"] == "text":
-                break
+        # Held by a name: an iterator that is dropped here closes the connection at once.
+        lines = response.aiter_lines()
+        while json.loads(await anext(lines))["type"] != "text":
+            pass
         assert (await server.post("/api/chat", **question)).status_code == 429
     assert await left(server, 1)
     with pytest.raises(httpx.ReadTimeout):

@@ -50,3 +50,40 @@ class Decision(BaseModel):
         if any(not math.isfinite(s) or not 0 <= s <= 2 for s in self.relevance.values()):
             raise ValueError("Invalid relevance score")
         return self
+
+
+class Source(BaseModel):
+    id: str
+    text: str
+    relevance: float | None = Field(description="Jev's score, 0 to 2; null when the rules chose")
+
+
+class Usage(BaseModel):
+    prompt_tokens: int | None
+    completion_tokens: int | None
+
+
+class Timing(BaseModel):
+    decision_ms: float
+    generation_ms: float
+    total_ms: float
+
+
+class ChatResponse(BaseModel):
+    """An answer and how it came about."""
+
+    mode: Literal["demo", "live"]
+    route: Literal["local_llm", "retrieve", "clarify", "configuration"]
+    policy_reason: str = Field(description="Why this route: accepted, low_confidence, ...")
+    decision: Decision | None = Field(description="Null when no decision was needed or made")
+    sources: list[Source]
+    answer: str
+    truncated: bool = Field(description="The answer reached max_tokens and stops there")
+    usage: Usage
+    timing: Timing
+    estimated_jev_cost_usd: float | None = Field(description="Null when it is not known")
+    generation_model: str | None
+
+
+class ErrorResponse(BaseModel):
+    detail: str

@@ -11,33 +11,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import __version__
 from .config import Settings
-from .decision import DecisionUnavailable, DemoDecider, JevDecider, effective_route
+from .decision import DemoDecider, JevDecider
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .limits import Limits, Refused
 from .metrics import Metrics
 from .models import ChatRequest
-from .pricing import cost_usd
-from .retrieval import Knowledge
+from .pipeline import Pipeline
 from .web import BodyLimit, SecurityHeaders, docs_page
-
-CLARIFY = (
-    "Please provide the specific service, goal, error message, and relevant context. "
-    "This application can explain and recommend steps; it does not execute infrastructure changes."
-)
-
-
-def configuration_answer(question, settings):
-    text = question.lower().rstrip("?. ")
-    if text in {
-        "what is the router output token limit",
-        "what is this router's output token limit",
-    }:
-        return "This router accepts a maximum of 512 output tokens per request."
-    if text in {"what port does this router use", "where is this router's ui"}:
-        return "The default local UI is http://127.0.0.1:8100/."
-    if text in {"what mode is this router running in", "what is the router mode"}:
-        return f"This router is running in {settings.mode} mode."
-    return None
 
 
 def create_app(settings=None, decider=None, generator=None):
@@ -46,15 +26,14 @@ def create_app(settings=None, decider=None, generator=None):
     generator = generator or (
         LocalGenerator(settings) if settings.mode == "live" else DemoGenerator()
     )
-    knowledge = Knowledge()
     metrics = Metrics()
+    pipeline = Pipeline(settings, decider, generator, metrics)
     limits = Limits(settings.requests_per_minute, settings.max_active)
 
     @asynccontextmanager
     async def lifespan(app):
         yield
-        await decider.close()
-        await generator.close()
+        await pipeline.close()
 
     app = FastAPI(
         title="Jev Inference Router",
@@ -130,70 +109,11 @@ def create_app(settings=None, decider=None, generator=None):
         route, outcome = "clarify", "error"
         try:
             async with asyncio.timeout(settings.request_timeout):
-                answer = configuration_answer(payload.question, settings)
-                if answer:
-                    route, outcome = "configuration", "ok"
-                    return {
-                        "mode": settings.mode,
-                        "route": route,
-                        "policy_reason": "deterministic_allowlist",
-                        "decision": None,
-                        "sources": [],
-                        "answer": answer,
-                        "timing": {"decision_ms": 0, "generation_ms": 0, "total_ms": 0},
-                        "estimated_jev_cost_usd": 0,
-                        "generation_model": None,
-                    }
-                documents = knowledge.search(payload.question)
-                try:
-                    decision = await decider.decide(payload.question, documents)
-                except DecisionUnavailable:
-                    outcome = "decision_unavailable"
-                    return {
-                        "mode": settings.mode,
-                        "route": "clarify",
-                        "decision": None,
-                        "policy_reason": outcome,
-                        "sources": [],
-                        "answer": "Jev is unavailable. Retry later; no decision was accepted.",
-                        "timing": {"total_ms": round((time.perf_counter() - start) * 1000, 2)},
-                        "estimated_jev_cost_usd": None,
-                        "generation_model": None,
-                    }
-                metrics.decision_latency.observe(decision.duration_ms / 1000)
-                if decision.source == "jev":
-                    metrics.input_tokens.inc(decision.input_tokens or 0)
-                route, reason, relevant = effective_route(
-                    decision, documents, settings.confidence_min
-                )
-                generated_at = time.perf_counter()
-                if route == "clarify":
-                    answer = CLARIFY
-                else:
-                    answer = await generator.answer(payload.question, relevant, payload.max_tokens)
-                outcome = "ok"
-                return {
-                    "mode": settings.mode,
-                    "route": route,
-                    "policy_reason": reason,
-                    "decision": decision.model_dump(),
-                    "sources": [
-                        {"id": d["id"], "text": d["text"], "relevance": decision.relevance[d["id"]]}
-                        for d in relevant
-                    ],
-                    "answer": answer,
-                    "timing": {
-                        "decision_ms": round(decision.duration_ms, 2),
-                        "generation_ms": round((time.perf_counter() - generated_at) * 1000, 2),
-                        "total_ms": round((time.perf_counter() - start) * 1000, 2),
-                    },
-                    "estimated_jev_cost_usd": cost_usd(decision.input_tokens),
-                    "generation_model": (
-                        settings.llm_model if settings.mode == "live" else "offline-demo"
-                    )
-                    if route != "clarify"
-                    else None,
-                }
+                plan = await pipeline.plan(payload.question)
+                route = plan.route
+                result = await pipeline.answer(plan, payload, start)
+                outcome = plan.outcome
+                return result
         except GenerationUnavailable:
             outcome = "generation_unavailable"
             raise HTTPException(

@@ -5,7 +5,7 @@ import pytest
 
 from jev_router.app import create_app
 from jev_router.config import Settings
-from jev_router.decision import DecisionUnavailable, DemoDecider, effective_route
+from jev_router.decision import DecisionUnavailable, DemoDecider
 from jev_router.generation import DemoGenerator, LocalGenerator
 from jev_router.models import Decision
 
@@ -20,19 +20,6 @@ def decision(**overrides):
         source="demo",
     )
     return Decision(**(values | overrides))
-
-
-def test_uncertainty_and_retrieval_gate():
-    assert effective_route(decision(confidence=0.2), [], 0.65)[1] == "low_confidence"
-    assert effective_route(decision(needs_context=0.8), [], 0.65)[1] == "needs_context"
-    d = decision(
-        selected_route="retrieve", probabilities={"local_llm": 0, "retrieve": 1, "clarify": 0}
-    )
-    assert effective_route(d, [], 0.65)[1] == "no_relevant_document"
-    assert (
-        effective_route(d.model_copy(update={"relevance": {"a": 2}}), [{"id": "a"}], 0.65)[0]
-        == "retrieve"
-    )
 
 
 @pytest.mark.parametrize(

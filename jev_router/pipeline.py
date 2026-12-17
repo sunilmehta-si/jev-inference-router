@@ -1,0 +1,114 @@
+"""From a question to an answer: the fixed answers, the decision, the policy, the generation."""
+
+import time
+from dataclasses import dataclass, field
+
+from .decision import DecisionUnavailable
+from .policy import Policy
+from .pricing import cost_usd
+from .retrieval import Knowledge
+
+CLARIFY = (
+    "Please provide the specific service, goal, error message, and relevant context. "
+    "This application can explain and recommend steps; it does not execute infrastructure changes."
+)
+
+
+def configuration_answer(question, settings):
+    text = question.lower().rstrip("?. ")
+    if text in {
+        "what is the router output token limit",
+        "what is this router's output token limit",
+    }:
+        return "This router accepts a maximum of 512 output tokens per request."
+    if text in {"what port does this router use", "where is this router's ui"}:
+        return "The default local UI is http://127.0.0.1:8100/."
+    if text in {"what mode is this router running in", "what is the router mode"}:
+        return f"This router is running in {settings.mode} mode."
+    return None
+
+
+@dataclass
+class Plan:
+    """How a question will be answered: with the fixed `text`, or by the generator when None."""
+
+    route: str
+    reason: str
+    outcome: str = "ok"
+    text: str | None = None
+    decision: object = None
+    documents: list = field(default_factory=list)
+
+
+class Pipeline:
+    def __init__(self, settings, decider, generator, metrics):
+        self.settings, self.metrics = settings, metrics
+        self.decider, self.generator = decider, generator
+        self.knowledge = Knowledge()
+        self.policy = Policy(confidence_min=settings.confidence_min)
+
+    async def close(self):
+        await self.decider.close()
+        await self.generator.close()
+
+    async def plan(self, question):
+        answer = configuration_answer(question, self.settings)
+        if answer:
+            return Plan("configuration", "deterministic_allowlist", text=answer)
+        documents = self.knowledge.search(question)
+        try:
+            decision = await self.decider.decide(question, documents)
+        except DecisionUnavailable:
+            return Plan(
+                "clarify",
+                "decision_unavailable",
+                outcome="decision_unavailable",
+                text="Jev is unavailable. Retry later; no decision was accepted.",
+            )
+        self.metrics.decision_latency.observe(decision.duration_ms / 1000)
+        if decision.source == "jev":
+            self.metrics.input_tokens.inc(decision.input_tokens or 0)
+        route, reason, relevant = self.policy.apply(decision, documents)
+        text = CLARIFY if route == "clarify" else None
+        return Plan(route, reason, text=text, decision=decision, documents=relevant)
+
+    def describe(self, plan):
+        """What is known once the question has a plan: everything but the generated answer."""
+        decision = plan.decision
+        generated_by = self.settings.llm_model if self.settings.mode == "live" else "offline-demo"
+        return {
+            "mode": self.settings.mode,
+            "route": plan.route,
+            "policy_reason": plan.reason,
+            "decision": decision.model_dump() if decision else None,
+            "sources": [
+                {"id": d["id"], "text": d["text"], "relevance": decision.relevance[d["id"]]}
+                for d in plan.documents
+            ],
+            "estimated_jev_cost_usd": self.cost(plan),
+            "generation_model": generated_by if plan.text is None else None,
+        }
+
+    def cost(self, plan):
+        if plan.decision:
+            return cost_usd(plan.decision.input_tokens)
+        # No call was made for a fixed answer. A failed call may still have been billed.
+        return 0 if plan.outcome == "ok" else None
+
+    async def answer(self, plan, payload, started):
+        generating = time.perf_counter()
+        text = plan.text
+        if text is None:
+            text = await self.generator.answer(payload.question, plan.documents, payload.max_tokens)
+        return self.describe(plan) | {
+            "answer": text,
+            "timing": {
+                "decision_ms": round(plan.decision.duration_ms, 2) if plan.decision else 0,
+                "generation_ms": elapsed_ms(generating),
+                "total_ms": elapsed_ms(started),
+            },
+        }
+
+
+def elapsed_ms(started):
+    return round((time.perf_counter() - started) * 1000, 2)

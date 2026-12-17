@@ -142,16 +142,3 @@ class DemoDecider:
             model="deterministic-demo-fixture",
             source="demo",
         )
-
-
-def effective_route(decision, documents, threshold):
-    if decision.confidence < threshold:
-        return "clarify", "low_confidence", []
-    if decision.needs_context >= 0.65:
-        return "clarify", "needs_context", []
-    if decision.selected_route == "retrieve":
-        relevant = [d for d in documents if decision.relevance.get(d["id"], 0) >= 1.2]
-        if not relevant:
-            return "clarify", "no_relevant_document", []
-        return "retrieve", "accepted", relevant
-    return decision.selected_route, "accepted", []

@@ -19,10 +19,10 @@ from jev_router.decision import (  # noqa: E402
     DecisionUnavailable,
     DemoDecider,
     JevDecider,
-    effective_route,
     rule_route,
 )
 from jev_router.generation import LocalGenerator  # noqa: E402
+from jev_router.policy import Policy  # noqa: E402
 from jev_router.pricing import USD_PER_MILLION_INPUT_TOKENS, cost_usd  # noqa: E402
 from jev_router.retrieval import Knowledge  # noqa: E402
 
@@ -62,6 +62,7 @@ async def run(args):
     decider = JevDecider(settings) if args.mode == "live" else DemoDecider()
     generator = LocalGenerator(settings) if args.include_qwen else None
     knowledge = Knowledge()
+    policy = Policy(confidence_min=settings.confidence_min)
     rows, baseline, qwen_rows = [], [], []
     tokens, reverse_tokens, disagreements = 0, 0, 0
     try:
@@ -73,7 +74,7 @@ async def run(args):
             baseline.append(row | {"route": rule_route(question), "duration_ms": 0})
             try:
                 d = await decider.decide(question, docs)
-                route, reason, _ = effective_route(d, docs, settings.confidence_min)
+                route, reason, _ = policy.apply(d, docs)
                 row |= {
                     "route": route,
                     "selected_route": d.selected_route,

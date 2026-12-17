@@ -2,16 +2,26 @@
 
 ```mermaid
 flowchart TD
-    UI[Browser: independent question] --> API[FastAPI: auth, size, rate and capacity limits]
+    UI[Browser or OpenAI client: one question] --> API[FastAPI: size, key, rate and capacity limits]
     API --> Config{Exact configuration allowlist?}
     Config -->|yes| Direct[Python configuration answer]
     Config -->|no| Search[Lexical retrieval: up to 3 bundled passages]
-    Search --> Jev[Hosted Jev: Choice + Noul + relevance Scores]
-    Jev --> Policy[Python uncertainty and relevance policy]
+    Search --> Cache{Decided before?}
+    Cache -->|no| Guards{Within budget, and Jev not failing?}
+    Guards -->|yes| Jev[Hosted Jev: Choice + Noul + relevance Scores]
+    Cache -->|yes| Policy[Python uncertainty and relevance policy]
+    Jev --> Policy
+    Guards -->|no| Fallback{ROUTER_FALLBACK}
+    Jev -->|failed| Fallback
+    Fallback -->|clarify| Clarify[Clarification, or a word on what is wrong]
+    Fallback -->|rules| Rules[Keyword rules, named as such]
     Policy -->|accepted general question| Qwen[Local gateway -> Qwen on Apple GPU]
     Policy -->|accepted project question| RAG[Qwen with selected passages]
-    Policy -->|uncertain / missing context / API unavailable| Clarify[Clarification or retry message]
-    Direct --> Result[Answer + decision inspector]
+    Policy -->|uncertain or missing context| Clarify
+    Rules --> Qwen
+    Rules --> RAG
+    Rules --> Clarify
+    Direct --> Result[Decision first, then the answer as it is written]
     Qwen --> Result
     RAG --> Result
     Clarify --> Result
@@ -42,3 +52,20 @@ The knowledge store is three application-owned Markdown files. Retrieval is lexi
 cosine similarity over word counts, not embeddings or a vector database. It can miss
 paraphrases; absence of useful passages results in clarification. There is no remote
 document ingestion, shell execution, infrastructure modification, or agent tool loop.
+
+## Where things are
+
+| Module | What it does |
+|---|---|
+| `web.py`, `limits.py`, `turn.py` | The body limit, the headers, and one question's slot from start to end |
+| `pipeline.py` | From a question to an answer, whole or in pieces |
+| `decision.py`, `policy.py` | The Jev call and the keyword rules; what is certain enough to act on |
+| `guards.py` | The cache, the daily budget and the breaker, each a decider around another |
+| `generation.py` | The local model, and why it gave no answer |
+| `streaming.py`, `openai_api.py` | The two shapes of a streamed answer, and the OpenAI API |
+| `metrics.py`, `accesslog.py` | What is counted and logged, and that no question is |
+| `inputs.py` | The fingerprint of what Jev is sent, which ties the published results to the code |
+
+A slot is given back however a request ends: answered, failed, timed out, or left by the caller. A
+caller that hangs up stops the Jev call and the generation. `tests/test_server.py` does this over a
+real connection.

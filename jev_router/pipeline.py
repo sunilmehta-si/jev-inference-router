@@ -82,6 +82,9 @@ class Pipeline:
         if decision.source == "jev":
             self.metrics.input_tokens.inc(decision.input_tokens or 0)
         route, reason, relevant = self.policy.apply(decision, documents)
+        if decision.source == "jev":
+            agree = "yes" if rule_route(question) == route else "no"
+            self.metrics.rules_agree.labels(agree).inc()
         text = CLARIFICATIONS.get(reason, CLARIFY) if route == "clarify" else None
         return Plan(
             route,

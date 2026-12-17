@@ -24,6 +24,13 @@ class Metrics:
         )
         for reason in DecisionUnavailable.REASONS:
             self.decision_failures.labels(reason)
+        self.rules_agree = self.counter(
+            "router_rules_agreement_total",
+            "Jev's routes that the free keyword rules would also have chosen, or not",
+            ["agree"],
+        )
+        for agree in ("yes", "no"):
+            self.rules_agree.labels(agree)
         self.circuit_open = Gauge(
             "router_jev_circuit_open",
             "1 while Jev is not asked because its last calls failed",

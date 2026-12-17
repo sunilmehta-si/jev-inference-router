@@ -57,3 +57,25 @@ async def test_without_jev_the_rules_route_only_when_the_settings_say_so():
         assert described["policy_reason"] == "fallback_rules" and described["decision"] is None
         assert described["estimated_jev_cost_usd"] is None, "the failed call may be billed"
     assert [s["relevance"] for s in rules.describe(project)["sources"]] == [None] * 3
+
+
+@pytest.mark.asyncio
+async def test_how_often_the_free_rules_agree_with_jev_is_counted():
+    jev = pipeline(decision("local_llm"))
+    await jev.plan("Explain Linux")
+    await jev.plan("What does it mean when a cable is broken?")
+    demo = pipeline(decision("local_llm", source="demo"))
+    await demo.plan("Explain Linux")
+    counted = [
+        line
+        for p in (jev, demo)
+        for line in p.metrics.render().decode().splitlines()
+        if line.startswith("router_rules_agreement_total{")
+    ]
+    name = "router_rules_agreement_total"
+    assert counted == [
+        f'{name}{{agree="yes"}} 1.0',
+        f'{name}{{agree="no"}} 1.0',
+        f'{name}{{agree="yes"}} 0.0',
+        f'{name}{{agree="no"}} 0.0',
+    ]

@@ -77,3 +77,14 @@ def test_the_example_file_names_only_real_variables_with_their_defaults():
     for variable, value in lines:
         if variable != "TYPESAFE_LOG_LEVEL":
             assert str(defaults[variable]) == value, variable
+
+
+def test_the_documentation_has_every_setting_with_its_default():
+    page = (ROOT / "docs/configuration.md").read_text()
+    documented = dict(re.findall(r"^\| `([A-Z_]+)` \| (\S+) \|", page, re.M))
+    for field in fields(Settings):
+        default = f"`{field.default:g}`" if isinstance(field.default, float) else field.default
+        default = default if str(default).startswith("`") else f"`{default}`"
+        expected = default if field.default != "" else "none"
+        assert documented.pop(VARIABLES[field.name]) == expected, field.name
+    assert not documented, "settings that do not exist"

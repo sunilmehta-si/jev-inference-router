@@ -18,7 +18,7 @@ from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .guards import guarded
 from .limits import Limits
 from .metrics import Metrics
-from .models import MAX_OUTPUT_TOKENS, ChatRequest
+from .models import MAX_OUTPUT_TOKENS, ChatRequest, ChatResponse, ErrorResponse
 from .pipeline import Pipeline
 from .streaming import TOO_SLOW, TurnResponse, events, json_lines
 from .turn import Turn
@@ -147,7 +147,14 @@ def create_app(settings=None, decider=None, generator=None):
         finally:
             turn.end()
 
-    @app.post("/api/chat", dependencies=[Depends(authenticate)])
+    errors = {code: {"model": ErrorResponse} for code in (401, 408, 413, 429, 503, 504)}
+
+    @app.post(
+        "/api/chat",
+        dependencies=[Depends(authenticate)],
+        response_model=ChatResponse,
+        responses=errors,
+    )
     async def chat(payload: ChatRequest, request: Request):
         return await whole_answer(payload, request) or Response(status_code=499)
 

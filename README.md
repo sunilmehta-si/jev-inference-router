@@ -19,7 +19,7 @@ Built by [Sunil Mehta](https://github.com/sunilmehta-si), alongside
   Python and settable.
 - The decision is shown as soon as it is made, and the answer as the model writes it.
 - An OpenAI-compatible API, with the route beside the answer.
-- A router that survives Jev: a breaker for outages, an optional fallback to keyword rules, a daily
+- It keeps going when Jev fails: a breaker for outages, an optional fallback to keyword rules, a daily
   budget, and a cache, so a repeated question is not paid for twice.
 - Work that stops when the caller leaves: the Jev call and the generation are cancelled.
 - Metrics, alerts and a log that say why something failed, and never contain a question or a key.

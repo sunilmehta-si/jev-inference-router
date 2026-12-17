@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from jev_router import __version__
 from jev_router.config import VARIABLES, Settings
 
 MANIFEST = (Path(__file__).resolve().parents[1] / "deploy/kubernetes/router.yaml").read_text()
@@ -27,3 +28,9 @@ def test_the_keys_come_from_a_secret_and_never_from_the_manifest():
     assert "secretRef" in MANIFEST
     for key in ("TYPESAFE_API_KEY", "ROUTER_API_KEY", "LLM_API_KEY"):
         assert not re.search(rf"^\s*{key}:", MANIFEST, re.M)
+
+
+def test_the_manifest_runs_this_version():
+    assert re.findall(r"image: (\S+)", MANIFEST) == [
+        f"ghcr.io/sunilmehta-si/jev-inference-router:{__version__}"
+    ]

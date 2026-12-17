@@ -4,6 +4,41 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+The answer is streamed, OpenAI clients can use the router, and it keeps going when Jev is slow, down or over
+budget. Jev is sent exactly what it was sent when the published results were recorded, which a test now checks.
+
+### Added
+- `POST /api/chat/stream`: the decision as soon as it is made, then the answer as it is written. The page uses it.
+- `POST /v1/chat/completions` and `GET /v1/models` for OpenAI clients, streamed or not, with the route beside the
+  answer. A conversation is refused, since the router answers one question at a time.
+- `ROUTER_FALLBACK=rules` routes by the keyword rules while Jev gives no decision, and says so.
+- A breaker: after five failures in a row Jev is not asked for 30 seconds, where each question waited up to 8.
+- `JEV_DAILY_BUDGET_USD`, and a cache that remembers a decision for ten minutes (`ROUTER_CACHE_ENTRIES=0` turns it
+  off). The cache holds a hash of the question, not the question.
+- `/readyz`, a JSON log line for each request with an ID, reasons for every failure of Jev and of the local model,
+  token counts, alerts with promtool tests, and how often the free rules agree with Jev.
+- Every limit and threshold is a setting. `python -m jev_router check` names everything wrong with them at once.
+- A Kubernetes manifest, run on a kind cluster in CI.
+- [What 24 questions can say](evaluations/analysis.md): the range behind each published score, and what other
+  confidence limits would have done.
+- Releases publish an image for amd64 and arm64 with an attestation.
+
+### Changed
+- An answer cut off at the token limit says so (`truncated`), and a clarification asks for what is missing.
+- The limits in the documents that the router answers from are held to the code by tests.
+- `make serve`, `make demo` and the image run `python -m jev_router`. `/redoc` is gone.
+
+### Fixed
+- The API documentation page was blank: the content policy blocked its scripts.
+- A caller that hangs up stops the Jev call and the generation, which ran to the end for nobody.
+- A decision whose token usage Jev did not report was thrown away. Its cost is now shown as unknown.
+- A wait that Jev asked for could use up the whole decision deadline.
+- Requests refused with 401, 413, 422 and 429 were in no metric, and `Retry-After` was always 60 seconds.
+- A caller without the key got details about the request format before the 401.
+- A body that never arrived held its connection open.
+
 ## [0.2.0] - 2026-12-03
 
 Security fixes in the image, a pinned base image, and a CI check of the dependency versions against known

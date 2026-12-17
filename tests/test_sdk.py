@@ -1,5 +1,7 @@
+import time
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 from jev_router.config import Settings
@@ -50,3 +52,50 @@ async def test_missing_sdk_answer_fails_closed():
     decider = JevDecider(Settings(), StubClient(missing=True))
     with pytest.raises(DecisionUnavailable):
         await decider.decide("Explain Linux", [{"id": "source", "text": "Text"}])
+
+
+def upstream(*answers):
+    """The real SDK client over a fake network that gives these answers in turn."""
+    calls, answers = [], list(answers)
+
+    def handler(request):
+        calls.append(request)
+        return answers.pop(0)
+
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    return JevDecider(settings, transport=httpx2.MockTransport(handler)), calls
+
+
+ANSWER = {
+    "model": "jev-1.13.0",
+    "usage": {"input_tokens": 400, "output_tokens": 0},
+    "answers": {
+        "route": {
+            "type": "choice",
+            "choice": "local_llm",
+            "probabilities": {"local_llm": 0.9, "retrieve": 0.06, "clarify": 0.04},
+            "confidence": 0.8,
+        },
+        "needs_context": {"type": "noul", "noul": 0.1},
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_a_short_retry_after_is_honoured_once():
+    decider, calls = upstream(
+        httpx2.Response(503, headers={"retry-after-ms": "10"}), httpx2.Response(200, json=ANSWER)
+    )
+    assert (await decider.decide("Explain Linux", [])).confidence == 0.8
+    assert len(calls) == 2
+    await decider.close()
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_past_the_deadline_fails_at_once():
+    decider, calls = upstream(httpx2.Response(429, headers={"retry-after": "20"}))
+    start = time.perf_counter()
+    with pytest.raises(DecisionUnavailable):
+        await decider.decide("Explain Linux", [])
+    assert time.perf_counter() - start < 1 and len(calls) == 1
+    await decider.close()

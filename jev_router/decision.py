@@ -54,14 +54,17 @@ class DecisionUnavailable(Exception):
 
 
 class JevDecider:
-    def __init__(self, settings, client=None):
+    def __init__(self, settings, client=None, transport=None):
         self.settings = settings
         self.client = client or AsyncTypeSafeClient(
             api_key=settings.typesafe_key,
             base_url="https://api.typesafe.ai",
             model=settings.typesafe_model,
             timeout=settings.decision_timeout,
-            retry=RetryPolicy(max_retries=1, backoff_max=0.2),
+            # A retry that Jev asks for later than the deadline could never be used, so the SDK
+            # gives up at once instead of sleeping until the deadline.
+            retry=RetryPolicy(max_retries=1, backoff_max=0.2, timeout=settings.decision_timeout),
+            transport=transport,
         )
 
     async def close(self):

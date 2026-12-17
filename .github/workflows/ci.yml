@@ -43,6 +43,29 @@ jobs:
       - run: make alerts-check
       - run: python scripts/check_secrets.py
       - run: python scripts/evaluate.py --mode demo --output "$RUNNER_TEMP/demo-evaluation.json"
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          . e2e/kind.env
+          curl -sSfL -o "$RUNNER_TEMP/kind" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256_LINUX_AMD64}  $RUNNER_TEMP/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kind"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: e2e/kind.sh
+      - name: Diagnostics
+        if: failure()
+        run: |
+          . e2e/kind.env
+          k() { kubectl --context "kind-$KIND_CLUSTER" "$@"; }
+          k get pods -o wide || true
+          k get events --sort-by=.lastTimestamp | tail -30 || true
+          k logs deployment/jev-router --tail=60 || true
   container:
     # The release publishes both architectures, so both are built and started here first.
     strategy:

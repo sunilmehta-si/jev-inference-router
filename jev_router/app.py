@@ -1,7 +1,6 @@
 import asyncio
 import secrets
 import time
-from collections import deque
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
@@ -13,6 +12,7 @@ from . import __version__
 from .config import Settings
 from .decision import DecisionUnavailable, DemoDecider, JevDecider, effective_route
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
+from .limits import Limits, Refused
 from .models import ChatRequest
 from .retrieval import Knowledge
 from .web import BodyLimit, SecurityHeaders, docs_page
@@ -53,8 +53,7 @@ def create_app(settings=None, decider=None, generator=None):
     input_tokens = Counter(
         "router_jev_input_tokens_total", "Jev billable input tokens", registry=registry
     )
-    state = {"active": 0}
-    arrivals = deque()
+    limits = Limits()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -119,19 +118,12 @@ def create_app(settings=None, decider=None, generator=None):
 
     @app.post("/api/chat", dependencies=[Depends(authenticate)])
     async def chat(payload: ChatRequest):
-        now = time.monotonic()
-        while arrivals and arrivals[0] < now - 60:
-            arrivals.popleft()
-        if len(arrivals) >= 30:
+        try:
+            limits.enter()
+        except Refused as refused:
             raise HTTPException(
-                429, "Thirty requests per minute allowed", headers={"Retry-After": "60"}
-            )
-        if state["active"] >= 4:
-            raise HTTPException(
-                429, "Four requests are already active", headers={"Retry-After": "2"}
-            )
-        arrivals.append(now)
-        state["active"] += 1
+                429, refused.message, headers={"Retry-After": str(refused.retry_after)}
+            ) from None
         start = time.perf_counter()
         route, outcome = "clarify", "error"
         try:
@@ -209,7 +201,7 @@ def create_app(settings=None, decider=None, generator=None):
             outcome = "timeout"
             raise HTTPException(504, "Request exceeded its time budget") from None
         finally:
-            state["active"] -= 1
+            limits.leave()
             requests.labels(route, outcome).inc()
             latency.observe(time.perf_counter() - start)
 

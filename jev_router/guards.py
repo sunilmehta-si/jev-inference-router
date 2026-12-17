@@ -55,7 +55,7 @@ class Breaker(Guard):
             # A call that started before the circuit opened may end now; the test goes on.
             if probe:
                 self.probing = False
-            self.metrics.circuit_open.set(self.open)
+            self.metrics.jev_paused = self.open
 
 
 class Cache(Guard):

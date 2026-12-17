@@ -1,5 +1,6 @@
 """From a question to an answer: the fixed answers, the decision, the policy, the generation."""
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 
@@ -62,10 +63,25 @@ class Pipeline:
         self.decider, self.generator = decider, generator
         self.knowledge = Knowledge()
         self.policy = Policy.of(settings)
+        self.checking, self.check_again_at, self.model_state = asyncio.Lock(), 0.0, "unknown"
 
     async def close(self):
         await self.decider.close()
         await self.generator.close()
+
+    async def readiness(self):
+        """(ready, details). Ready means the local model can be asked. Jev is not asked, since
+        every call to it is paid; what its last calls showed is reported beside it."""
+        async with self.checking:
+            if time.monotonic() >= self.check_again_at:
+                try:
+                    await self.generator.check()
+                    self.model_state = "ok"
+                except GenerationUnavailable as failure:
+                    self.model_state = failure.reason
+                self.check_again_at = time.monotonic() + 5
+        jev = "paused" if self.metrics.jev_paused else "ok"
+        return self.model_state == "ok", {"model": self.model_state, "jev": jev}
 
     async def plan(self, question):
         answer = configuration_answer(question, self.settings)

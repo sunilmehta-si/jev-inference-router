@@ -65,6 +65,12 @@ def create_app(settings=None, decider=None, generator=None):
     async def health():
         return {"status": "ok", "mode": settings.mode}
 
+    @app.get("/readyz")
+    async def ready():
+        is_ready, details = await pipeline.readiness()
+        status = {"status": "ready" if is_ready else "not ready"} | details
+        return JSONResponse(status, 200 if is_ready else 503)
+
     @app.get("/api/config")
     async def config():
         return {

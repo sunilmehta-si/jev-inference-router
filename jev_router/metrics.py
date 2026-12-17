@@ -43,11 +43,12 @@ class Metrics:
         )
         for result in ("hit", "miss"):
             self.cache.labels(result)
-        self.circuit_open = Gauge(
+        self.jev_paused = False
+        Gauge(
             "router_jev_circuit_open",
             "1 while Jev is not asked because its last calls failed",
             registry=self.registry,
-        )
+        ).set_function(lambda: self.jev_paused)
         self.input_tokens = self.counter(
             "router_jev_input_tokens_total", "Jev billable input tokens"
         )

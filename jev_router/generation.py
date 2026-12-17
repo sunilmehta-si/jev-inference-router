@@ -69,11 +69,23 @@ class LocalGenerator:
     async def close(self):
         await self.client.aclose()
 
-    def request(self, question, documents, max_tokens):
+    @property
+    def headers(self):
         key = self.settings.llm_key
+        return {"Authorization": f"Bearer {key}"} if key else {}
+
+    async def check(self):
+        """Raises GenerationUnavailable unless the gateway answers and accepts the key."""
+        try:
+            url = self.settings.llm_url + "/models"
+            (await self.client.get(url, headers=self.headers, timeout=3)).raise_for_status()
+        except httpx.HTTPError as exc:
+            raise failure(exc) from exc
+
+    def request(self, question, documents, max_tokens):
         return {
             "url": self.settings.llm_url + "/chat/completions",
-            "headers": {"Authorization": f"Bearer {key}"} if key else {},
+            "headers": self.headers,
             "json": {
                 "model": self.settings.llm_model,
                 "messages": [
@@ -107,6 +119,9 @@ class LocalGenerator:
 
 class DemoGenerator:
     async def close(self):
+        pass
+
+    async def check(self):
         pass
 
     async def answer(self, question, documents, max_tokens):

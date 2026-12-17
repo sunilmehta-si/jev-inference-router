@@ -2,7 +2,20 @@ import asyncio
 import time
 
 from pydantic import ValidationError
-from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, RetryPolicy, Score, TypeSafeError
+from typesafe_sdk import (
+    AsyncTypeSafeClient,
+    Choice,
+    Noul,
+    RetryPolicy,
+    Score,
+    TypeSafeAPIConnectionError,
+    TypeSafeAPIResponseValidationError,
+    TypeSafeAuthenticationError,
+    TypeSafeError,
+    TypeSafeInternalServerError,
+    TypeSafePermissionDeniedError,
+    TypeSafeRateLimitError,
+)
 
 from .models import Decision
 
@@ -50,7 +63,38 @@ def questions(documents, reverse=False):
 
 
 class DecisionUnavailable(Exception):
-    """Sanitized upstream failure; no response bodies or secrets exposed."""
+    """Sanitized upstream failure: one of REASONS; no response bodies or secrets exposed."""
+
+    REASONS = (
+        "auth",
+        "rate_limited",
+        "timeout",
+        "unreachable",
+        "upstream_error",
+        "rejected",
+        "invalid_response",
+    )
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def failure_reason(exc):
+    """The reason for an exception, the most specific first: the SDK's timeout is also its
+    connection error, and its validation error is also its API error."""
+    for kinds, reason in (
+        ((TypeSafeAuthenticationError, TypeSafePermissionDeniedError), "auth"),
+        (TypeSafeRateLimitError, "rate_limited"),
+        (TimeoutError, "timeout"),
+        (TypeSafeAPIConnectionError, "unreachable"),
+        (TypeSafeInternalServerError, "upstream_error"),
+        (TypeSafeAPIResponseValidationError, "invalid_response"),
+        (TypeSafeError, "rejected"),
+    ):
+        if isinstance(exc, kinds):
+            return reason
+    return "invalid_response"
 
 
 class JevDecider:
@@ -93,7 +137,7 @@ class JevDecider:
                 duration_ms=(time.perf_counter() - start) * 1000,
             )
         except (TypeSafeError, TimeoutError, ValidationError, KeyError, ValueError) as exc:
-            raise DecisionUnavailable("Jev decision unavailable") from exc
+            raise DecisionUnavailable(failure_reason(exc)) from exc
 
 
 def rule_route(question):

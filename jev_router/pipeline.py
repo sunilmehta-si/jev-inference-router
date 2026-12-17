@@ -38,6 +38,7 @@ class Plan:
     text: str | None = None
     decision: object = None
     documents: list = field(default_factory=list)
+    decision_ms: float = 0
 
 
 class Pipeline:
@@ -56,21 +57,31 @@ class Pipeline:
         if answer:
             return Plan("configuration", "deterministic_allowlist", text=answer)
         documents = self.knowledge.search(question)
+        started = time.perf_counter()
         try:
             decision = await self.decider.decide(question, documents)
-        except DecisionUnavailable:
+        except DecisionUnavailable as failure:
+            self.metrics.decision_failures.labels(failure.reason).inc()
             return Plan(
                 "clarify",
                 "decision_unavailable",
                 outcome="decision_unavailable",
                 text="Jev is unavailable. Retry later; no decision was accepted.",
+                decision_ms=elapsed_ms(started),
             )
         self.metrics.decision_latency.observe(decision.duration_ms / 1000)
         if decision.source == "jev":
             self.metrics.input_tokens.inc(decision.input_tokens or 0)
         route, reason, relevant = self.policy.apply(decision, documents)
         text = CLARIFY if route == "clarify" else None
-        return Plan(route, reason, text=text, decision=decision, documents=relevant)
+        return Plan(
+            route,
+            reason,
+            text=text,
+            decision=decision,
+            documents=relevant,
+            decision_ms=round(decision.duration_ms, 2),
+        )
 
     def describe(self, plan):
         """What is known once the question has a plan: everything but the generated answer."""
@@ -103,7 +114,7 @@ class Pipeline:
         return self.describe(plan) | {
             "answer": text,
             "timing": {
-                "decision_ms": round(plan.decision.duration_ms, 2) if plan.decision else 0,
+                "decision_ms": plan.decision_ms,
                 "generation_ms": elapsed_ms(generating),
                 "total_ms": elapsed_ms(started),
             },

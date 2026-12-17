@@ -2,6 +2,8 @@
 
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
 
+from .decision import DecisionUnavailable
+
 
 class Metrics:
     def __init__(self):
@@ -16,6 +18,11 @@ class Metrics:
             self.rejected.labels(reason)
         self.latency = self.histogram("router_request_seconds", "Total request latency")
         self.decision_latency = self.histogram("router_decision_seconds", "Decision latency")
+        self.decision_failures = self.counter(
+            "router_jev_failures_total", "Jev calls without a usable decision", ["reason"]
+        )
+        for reason in DecisionUnavailable.REASONS:
+            self.decision_failures.labels(reason)
         self.input_tokens = self.counter(
             "router_jev_input_tokens_total", "Jev billable input tokens"
         )

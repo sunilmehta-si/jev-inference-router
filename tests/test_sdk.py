@@ -114,3 +114,48 @@ def test_an_unknown_cost_is_not_zero():
     assert cost_usd(None) is None and cost_usd(0) == 0
     # The published cost of the 48 recorded calls.
     assert round(cost_usd(25417 * 2), 8) == 0.00213503
+
+
+def refuse(request):
+    raise httpx2.ConnectError("no route to secret-host")
+
+
+def stall(request):
+    raise httpx2.ReadTimeout("slow")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("network", "reason"),
+    [
+        (lambda r: httpx2.Response(401, json={"error": "key secret"}), "auth"),
+        (lambda r: httpx2.Response(403), "auth"),
+        (lambda r: httpx2.Response(429), "rate_limited"),
+        (lambda r: httpx2.Response(500, text="secret stack"), "upstream_error"),
+        (lambda r: httpx2.Response(422, json={"error": "secret"}), "rejected"),
+        (lambda r: httpx2.Response(200, text="not json"), "invalid_response"),
+        (lambda r: httpx2.Response(200, json={"answers": {}}), "invalid_response"),
+        # A distribution the router does not accept: the choice is not the most likely option.
+        (
+            lambda r: httpx2.Response(
+                200,
+                json=ANSWER
+                | {
+                    "answers": ANSWER["answers"]
+                    | {"route": ANSWER["answers"]["route"] | {"choice": "clarify"}}
+                },
+            ),
+            "invalid_response",
+        ),
+        (refuse, "unreachable"),
+        (stall, "timeout"),
+    ],
+)
+async def test_every_jev_failure_has_a_reason_and_keeps_the_details_out(network, reason):
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    decider = JevDecider(settings, transport=httpx2.MockTransport(network))
+    with pytest.raises(DecisionUnavailable) as failure:
+        await decider.decide("Explain Linux", [])
+    assert failure.value.reason == reason and reason in DecisionUnavailable.REASONS
+    assert "secret" not in str(failure.value)
+    await decider.close()

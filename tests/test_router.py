@@ -86,7 +86,7 @@ async def test_demo_routes_and_limits():
 
 class Unavailable(DemoDecider):
     async def decide(self, *args):
-        raise DecisionUnavailable("raw credential should never appear")
+        raise DecisionUnavailable("auth")
 
 
 @pytest.mark.asyncio
@@ -98,7 +98,6 @@ async def test_upstream_failure_is_sanitized():
         response = await client.post("/api/chat", json={"question": "Explain Linux"})
         assert response.json()["policy_reason"] == "decision_unavailable"
         assert response.json()["decision"] is None
-        assert "raw credential" not in response.text
 
 
 @pytest.mark.asyncio

@@ -20,7 +20,7 @@ def test_the_scanner_is_pinned_by_version_and_checksum():
 
 
 def test_every_action_is_pinned_by_commit_and_every_job_has_a_time_limit():
-    for workflow in WORKFLOWS.glob("*.yml"):
+    for workflow in WORKFLOWS.glob("*.y*ml"):
         text = workflow.read_text()
         for action in re.findall(r"uses: (\S+)", text):
             assert re.search(r"@[0-9a-f]{40}$", action), f"{workflow.name}: {action}"

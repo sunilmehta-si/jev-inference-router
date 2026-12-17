@@ -27,7 +27,11 @@ k rollout status deployment/jev-router --timeout=90s
 ok "the pod starts under its security context and is ready"
 
 for pod in client stranger; do k exec -i "$pod" -- sh -c 'cat > /tmp/ask.py' < e2e/ask.py; done
-answer=$(k exec client -- python /tmp/ask.py made-up-for-this-cluster)
+# The policy's agent learns of a new pod a moment after it starts; refusing it until then is right.
+for _ in $(seq 10); do
+  answer=$(k exec client -- python /tmp/ask.py made-up-for-this-cluster)
+  [ "$answer" = unreachable ] || break
+done
 [ "$answer" = "200 retrieve done" ] || fail "a client got: $answer"
 [ "$(k exec client -- python /tmp/ask.py wrong)" = 401 ] || fail "a wrong key is not refused"
 ok "a pod with the client label gets an answer with the key from the Secret, and 401 without it"

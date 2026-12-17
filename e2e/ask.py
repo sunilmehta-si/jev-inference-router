@@ -18,7 +18,8 @@ def ask(key):
             return f"{r.status} {events[0].get('route')} {events[-1]['type']}"
     except urllib.error.HTTPError as error:
         return str(error.code)
-    except OSError:
+    except OSError as error:
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
         return "unreachable"
 
 

@@ -62,7 +62,7 @@ async def run(args):
     decider = JevDecider(settings) if args.mode == "live" else DemoDecider()
     generator = LocalGenerator(settings) if args.include_qwen else None
     knowledge = Knowledge()
-    policy = Policy(confidence_min=settings.confidence_min)
+    policy = Policy.of(settings)
     rows, baseline, qwen_rows = [], [], []
     tokens, reverse_tokens, disagreements = 0, 0, 0
     try:

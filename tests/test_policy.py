@@ -1,5 +1,6 @@
 import pytest
 
+from jev_router.config import Settings
 from jev_router.models import Decision
 from jev_router.policy import Policy
 
@@ -31,3 +32,9 @@ def decision(route="local_llm", **values):
 )
 def test_the_policy(given, expected):
     assert Policy().apply(given, DOCS) == expected
+
+
+def test_the_three_limits_come_from_the_settings():
+    policy = Policy.of(Settings(confidence_min=0.5, needs_context_max=0.9, relevance_min=0.8))
+    assert policy == Policy(confidence_min=0.5, needs_context_max=0.9, relevance_min=0.8)
+    assert Policy.of(Settings()) == Policy(), "both sets of defaults are the same"

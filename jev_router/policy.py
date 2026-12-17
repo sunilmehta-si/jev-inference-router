@@ -9,6 +9,10 @@ class Policy:
     needs_context_max: float = 0.65
     relevance_min: float = 1.2
 
+    @classmethod
+    def of(cls, settings):
+        return cls(settings.confidence_min, settings.needs_context_max, settings.relevance_min)
+
     def apply(self, decision, documents):
         """(route, reason, documents to answer from). Uncertainty always ends in a clarification."""
         if decision.confidence < self.confidence_min:

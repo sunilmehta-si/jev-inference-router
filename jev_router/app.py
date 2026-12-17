@@ -70,6 +70,8 @@ def create_app(settings=None, decider=None, generator=None):
             "jev_model": settings.typesafe_model,
             "llm_model": settings.llm_model,
             "confidence_min": settings.confidence_min,
+            "needs_context_max": settings.needs_context_max,
+            "relevance_min": settings.relevance_min,
             "max_output_tokens": 512,
         }
 

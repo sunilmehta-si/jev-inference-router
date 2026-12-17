@@ -47,7 +47,7 @@ class Pipeline:
         self.settings, self.metrics = settings, metrics
         self.decider, self.generator = decider, generator
         self.knowledge = Knowledge()
-        self.policy = Policy(confidence_min=settings.confidence_min)
+        self.policy = Policy.of(settings)
 
     async def close(self):
         await self.decider.close()

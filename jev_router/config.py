@@ -16,6 +16,8 @@ VARIABLES = {
     "llm_model": "LLM_MODEL",
     "llm_url": "LLM_BASE_URL",
     "confidence_min": "ROUTE_CONFIDENCE_MIN",
+    "needs_context_max": "ROUTE_NEEDS_CONTEXT_MAX",
+    "relevance_min": "ROUTE_RELEVANCE_MIN",
     "decision_timeout": "DECISION_TIMEOUT_SECONDS",
     "request_timeout": "REQUEST_TIMEOUT_SECONDS",
     "requests_per_minute": "ROUTER_REQUESTS_PER_MINUTE",
@@ -37,6 +39,8 @@ class Settings:
     llm_model: str = "mlx-community/Qwen2.5-7B-Instruct-4bit"
     llm_url: str = "http://127.0.0.1:8000/v1"
     confidence_min: float = 0.65
+    needs_context_max: float = 0.65
+    relevance_min: float = 1.2
     decision_timeout: float = 8.0
     request_timeout: float = 45.0
     requests_per_minute: int = 30
@@ -52,8 +56,9 @@ class Settings:
             yield "ROUTER_MODE must be demo or live"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):
             yield "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
-        if not 0 <= self.confidence_min <= 1:
-            yield "ROUTE_CONFIDENCE_MIN must be between 0 and 1"
+        for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):
+            if not 0 <= getattr(self, name) <= top:
+                yield f"{VARIABLES[name]} must be between 0 and {top}"
         for name in ("decision_timeout", "request_timeout"):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0):

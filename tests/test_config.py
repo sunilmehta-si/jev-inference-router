@@ -51,6 +51,7 @@ def test_every_problem_is_named_at_once_and_no_value_is_shown(env):
     env(
         ROUTER_MODE="prod-secret",
         ROUTE_CONFIDENCE_MIN="high-secret",
+        ROUTE_RELEVANCE_MIN="2.5",
         ROUTER_MAX_ACTIVE="0",
         REQUEST_TIMEOUT_SECONDS="nan",
         LLM_BASE_URL="gateway-secret:8000",
@@ -60,6 +61,7 @@ def test_every_problem_is_named_at_once_and_no_value_is_shown(env):
     for variable in (
         "ROUTER_MODE",
         "ROUTE_CONFIDENCE_MIN",
+        "ROUTE_RELEVANCE_MIN",
         "ROUTER_MAX_ACTIVE",
         "REQUEST_TIMEOUT_SECONDS",
         "LLM_BASE_URL",

@@ -6,6 +6,7 @@ import pytest
 
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable, JevDecider
+from jev_router.pricing import cost_usd
 
 
 class StubClient:
@@ -99,3 +100,17 @@ async def test_a_retry_after_past_the_deadline_fails_at_once():
         await decider.decide("Explain Linux", [])
     assert time.perf_counter() - start < 1 and len(calls) == 1
     await decider.close()
+
+
+@pytest.mark.asyncio
+async def test_a_decision_without_reported_usage_is_still_a_decision():
+    decider, _ = upstream(httpx2.Response(200, json=ANSWER | {"usage": {}}))
+    decision = await decider.decide("Explain Linux", [])
+    assert decision.selected_route == "local_llm" and decision.input_tokens is None
+    await decider.close()
+
+
+def test_an_unknown_cost_is_not_zero():
+    assert cost_usd(None) is None and cost_usd(0) == 0
+    # The published cost of the 48 recorded calls.
+    assert round(cost_usd(25417 * 2), 8) == 0.00213503

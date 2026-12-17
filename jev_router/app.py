@@ -16,6 +16,7 @@ from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .limits import Limits, Refused
 from .metrics import Metrics
 from .models import ChatRequest
+from .pricing import cost_usd
 from .retrieval import Knowledge
 from .web import BodyLimit, SecurityHeaders, docs_page
 
@@ -161,7 +162,7 @@ def create_app(settings=None, decider=None, generator=None):
                     }
                 metrics.decision_latency.observe(decision.duration_ms / 1000)
                 if decision.source == "jev":
-                    metrics.input_tokens.inc(decision.input_tokens)
+                    metrics.input_tokens.inc(decision.input_tokens or 0)
                 route, reason, relevant = effective_route(
                     decision, documents, settings.confidence_min
                 )
@@ -186,7 +187,7 @@ def create_app(settings=None, decider=None, generator=None):
                         "generation_ms": round((time.perf_counter() - generated_at) * 1000, 2),
                         "total_ms": round((time.perf_counter() - start) * 1000, 2),
                     },
-                    "estimated_jev_cost_usd": round(decision.input_tokens * 0.042 / 1_000_000, 9),
+                    "estimated_jev_cost_usd": cost_usd(decision.input_tokens),
                     "generation_model": (
                         settings.llm_model if settings.mode == "live" else "offline-demo"
                     )

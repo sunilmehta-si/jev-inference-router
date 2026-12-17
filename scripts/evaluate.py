@@ -23,6 +23,7 @@ from jev_router.decision import (  # noqa: E402
     rule_route,
 )
 from jev_router.generation import LocalGenerator  # noqa: E402
+from jev_router.pricing import USD_PER_MILLION_INPUT_TOKENS, cost_usd  # noqa: E402
 from jev_router.retrieval import Knowledge  # noqa: E402
 
 
@@ -84,10 +85,10 @@ async def run(args):
                     "duration_ms": round(d.duration_ms, 2),
                     "input_tokens": d.input_tokens,
                 }
-                tokens += d.input_tokens
+                tokens += d.input_tokens or 0
                 if args.reverse_options:
                     other = await decider.decide(question, docs, reverse=True)
-                    reverse_tokens += other.input_tokens
+                    reverse_tokens += other.input_tokens or 0
                     disagrees = d.selected_route != other.selected_route
                     disagreements += int(disagrees)
                     row["reversed_selected_route"] = other.selected_route
@@ -152,8 +153,11 @@ async def run(args):
         else None,
         "measured_input_tokens": tokens,
         "reversed_input_tokens": reverse_tokens,
-        "estimated_jev_cost_usd": round((tokens + reverse_tokens) * 0.042 / 1_000_000, 8),
-        "pricing_note": "Estimate $0.042/M input tokens; retries and account pricing excluded",
+        "estimated_jev_cost_usd": round(cost_usd(tokens + reverse_tokens), 8),
+        "pricing_note": (
+            f"Estimate ${USD_PER_MILLION_INPUT_TOKENS}/M input tokens; "
+            "retries and account pricing excluded"
+        ),
         "option_order_checks": sum("option_order_disagreement" in r for r in rows),
         "option_order_disagreements": disagreements,
         "results": rows,

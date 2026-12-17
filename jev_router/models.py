@@ -28,7 +28,8 @@ class Decision(BaseModel):
     needs_context: float = Field(ge=0, le=1)
     relevance: dict[str, float] = Field(default_factory=dict)
     model: str
-    input_tokens: int = Field(default=0, ge=0)
+    # None when Jev did not report its usage; the decision itself is still good.
+    input_tokens: int | None = Field(default=0, ge=0)
     duration_ms: float = Field(default=0, ge=0)
     source: Literal["jev", "demo", "rules", "local_qwen"] = "jev"
 

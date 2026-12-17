@@ -36,7 +36,7 @@ def configuration_answer(question, settings):
     }:
         return "This router accepts a maximum of 512 output tokens per request."
     if text in {"what port does this router use", "where is this router's ui"}:
-        return "The default local UI is http://127.0.0.1:8100/."
+        return f"The local UI is http://127.0.0.1:{settings.port}/."
     if text in {"what mode is this router running in", "what is the router mode"}:
         return f"This router is running in {settings.mode} mode."
     return None

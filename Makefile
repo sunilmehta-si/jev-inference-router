@@ -11,10 +11,10 @@ check:
 	.venv/bin/pytest -q
 
 serve:
-	.venv/bin/uvicorn jev_router.app:create_app --factory --host 127.0.0.1 --port 8100 --workers 1
+	$(PY) -m jev_router
 
 demo:
-	ROUTER_MODE=demo ROUTER_API_KEY= .venv/bin/uvicorn jev_router.app:create_app --factory --host 127.0.0.1 --port 8100 --workers 1
+	ROUTER_MODE=demo ROUTER_API_KEY= $(PY) -m jev_router
 
 evaluate:
 	$(PY) scripts/evaluate.py --mode demo

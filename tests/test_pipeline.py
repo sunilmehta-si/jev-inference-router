@@ -88,3 +88,11 @@ async def test_a_spent_budget_is_not_called_an_outage():
     free = pipeline(DecisionUnavailable("budget"))
     blocked = free.describe(await free.plan("Explain Linux"))
     assert blocked["estimated_jev_cost_usd"] == 0, "no call was made"
+
+
+@pytest.mark.asyncio
+async def test_the_fixed_answers_follow_the_settings():
+    fixed = pipeline(decision(), port=9000)
+    assert "127.0.0.1:9000" in (await fixed.plan("What port does this router use?")).text
+    assert "demo mode" in (await fixed.plan("What is the router mode?")).text
+    assert fixed.decider.calls == 0

@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 # leaves the default below.
 VARIABLES = {
     "mode": "ROUTER_MODE",
+    "host": "ROUTER_HOST",
+    "port": "ROUTER_PORT",
     "typesafe_key": "TYPESAFE_API_KEY",
     "router_key": "ROUTER_API_KEY",
     "llm_key": "LLM_API_KEY",
@@ -38,6 +40,8 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class Settings:
     mode: str = "demo"
+    host: str = "127.0.0.1"
+    port: int = 8100
     typesafe_key: str = field(default="", repr=False)
     router_key: str = field(default="", repr=False)
     llm_key: str = field(default="", repr=False)
@@ -66,6 +70,8 @@ class Settings:
     def problems(self):
         if self.mode not in {"demo", "live"}:
             yield "ROUTER_MODE must be demo or live"
+        if not 1 <= self.port <= 65535:
+            yield "ROUTER_PORT must be between 1 and 65535"
         if self.fallback not in {"clarify", "rules"}:
             yield "ROUTER_FALLBACK must be clarify or rules"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):

@@ -27,7 +27,7 @@ def configure():
 class AccessLog:
     """Gives each request an ID, the caller's X-Request-ID when it is a plain one, and logs it.
 
-    Handlers add fields through `request.state.log`."""
+    Handlers find it in `request.state.request_id` and add fields to `request.state.log`."""
 
     def __init__(self, app):
         self.app = app
@@ -37,7 +37,8 @@ class AccessLog:
             return await self.app(scope, receive, send)
         given = Headers(scope=scope).get("x-request-id", "")
         request_id = given if ID.fullmatch(given) else secrets.token_hex(8)
-        fields = scope.setdefault("state", {})["log"] = {}
+        fields = {}
+        scope.setdefault("state", {}).update(log=fields, request_id=request_id)
         started, status = time.perf_counter(), None
 
         async def with_id(message):

@@ -4,11 +4,14 @@ from contextlib import asynccontextmanager
 from importlib.resources import files
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from . import __version__, accesslog
+from . import __version__, accesslog, openai_api
 from .config import Settings
 from .decision import DemoDecider, JevDecider
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
@@ -54,7 +57,17 @@ def create_app(settings=None, decider=None, generator=None):
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
         metrics.rejected.labels("invalid").inc()
+        if request.url.path.startswith("/v1/"):
+            first = exc.errors()[0]
+            where = ".".join(str(part) for part in first["loc"] if part != "body")
+            return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
         return await request_validation_exception_handler(request, exc)
+
+    @app.exception_handler(HTTPException)
+    async def refused(request, exc):
+        if request.url.path.startswith("/v1/"):
+            return openai_api.error(exc.status_code, exc.detail, exc.headers)
+        return await http_exception_handler(request, exc)
 
     def authenticate(request: Request):
         if settings.router_key:
@@ -110,8 +123,8 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(404)
         return FileResponse(str(files("jev_router").joinpath("static", name)))
 
-    @app.post("/api/chat", dependencies=[Depends(authenticate)])
-    async def chat(payload: ChatRequest, request: Request):
+    async def whole_answer(payload, request):
+        """The answer as one dictionary, or None when the client left before it was ready."""
         turn = Turn(request, limits, metrics)
         try:
             async with asyncio.timeout(settings.request_timeout):
@@ -127,12 +140,16 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(503, failure.message, headers=wait) from None
         except ClientGone:
             turn.outcome = "client_gone"
-            return Response(status_code=499)  # Nobody reads it; the code is for the server's log.
+            return None
         except TimeoutError:
             turn.outcome = "timeout"
             raise HTTPException(504, TOO_SLOW) from None
         finally:
             turn.end()
+
+    @app.post("/api/chat", dependencies=[Depends(authenticate)])
+    async def chat(payload: ChatRequest, request: Request):
+        return await whole_answer(payload, request) or Response(status_code=499)
 
     @app.post("/api/chat/stream", dependencies=[Depends(authenticate)])
     async def chat_stream(payload: ChatRequest, request: Request):
@@ -140,5 +157,22 @@ def create_app(settings=None, decider=None, generator=None):
         turn = Turn(request, limits, metrics)
         body = json_lines(events(turn, pipeline, payload, settings.request_timeout))
         return TurnResponse(turn, body, "application/x-ndjson")
+
+    @app.get("/v1/models", dependencies=[Depends(authenticate)])
+    async def models():
+        model = {"id": openai_api.MODEL, "object": "model", "owned_by": "jev-inference-router"}
+        return {"object": "list", "data": [model]}
+
+    @app.post("/v1/chat/completions", dependencies=[Depends(authenticate)])
+    async def chat_completions(payload: openai_api.CompletionRequest, request: Request):
+        """The OpenAI chat API, for one user message at a time."""
+        request_id = request.state.request_id
+        if payload.stream:
+            turn = Turn(request, limits, metrics)
+            answer = events(turn, pipeline, payload.question, settings.request_timeout)
+            body = openai_api.chunks(answer, request_id, payload.with_usage)
+            return TurnResponse(turn, body, "text/event-stream")
+        result = await whole_answer(payload.question, request)
+        return openai_api.completion(result, request_id) if result else Response(status_code=499)
 
     return app

@@ -89,7 +89,12 @@ class Budget(Guard):
     """Stops asking Jev once the day's calls (UTC) have cost `usd`, until the next day.
 
     The cost is the one Jev reports, at the public price, counted by this process since it
-    started. A call that reports no tokens counts as much as the dearest one so far."""
+    started. A call whose cost is not known counts as much as the dearest one so far: one that
+    reported no tokens, timed out, or was dropped when its caller left may be billed all the same.
+    """
+
+    # Jev turned these away, or never saw them.
+    FREE = {"auth", "rate_limited", "unreachable", "rejected", "circuit_open"}
 
     def __init__(self, inner, metrics, usd, today=lambda: datetime.now(UTC).date()):
         super().__init__(inner, metrics)
@@ -101,12 +106,18 @@ class Budget(Guard):
             self.day, self.spent = self.today(), 0.0
         if self.spent >= self.usd:
             raise DecisionUnavailable("budget")
-        decision = await self.inner.decide(question, documents, reverse)
-        cost = cost_usd(decision.input_tokens)
-        self.dearest = max(self.dearest, cost or 0.0)
-        self.spent += self.dearest if cost is None else cost
-        self.metrics.spent_today.set(self.spent)
-        return decision
+        cost = None
+        try:
+            decision = await self.inner.decide(question, documents, reverse)
+            cost = cost_usd(decision.input_tokens)
+            return decision
+        except DecisionUnavailable as failure:
+            cost = 0.0 if failure.reason in self.FREE else None
+            raise
+        finally:
+            self.dearest = max(self.dearest, cost or 0.0)
+            self.spent += self.dearest if cost is None else cost
+            self.metrics.spent_today.set(self.spent)
 
 
 def guarded(decider, metrics, settings):

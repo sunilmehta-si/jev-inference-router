@@ -137,3 +137,26 @@ async def test_a_call_of_unknown_cost_counts_as_the_dearest_so_far():
 def test_a_remembered_decision_does_not_touch_the_budget():
     guards = guarded(Decider(decision()), Metrics(), Settings(daily_budget_usd=1))
     assert [type(g) for g in (guards, guards.inner, guards.inner.inner)] == [Cache, Budget, Breaker]
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_may_be_billed_counts_and_one_that_was_turned_away_does_not():
+    jev = Decider(decision(input_tokens=1_000_000))
+    budget = Budget(jev, Metrics(), usd=1)
+    await ask(budget)
+    once = budget.spent
+    for reason, calls in (("auth", 1), ("unreachable", 1), ("timeout", 2), ("upstream_error", 3)):
+        jev.result = DecisionUnavailable(reason)
+        await ask(budget)
+        assert budget.spent == pytest.approx(once * calls), reason
+
+    class Hanging(Decider):
+        async def decide(self, *args):
+            await asyncio.sleep(60)
+
+    budget.inner = Hanging(None)
+    asked = asyncio.create_task(ask(budget))
+    await asyncio.sleep(0)
+    asked.cancel()
+    await asyncio.gather(asked, return_exceptions=True)
+    assert budget.spent == pytest.approx(once * 4), "its caller left, Jev may still charge"

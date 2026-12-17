@@ -1,6 +1,5 @@
 import asyncio
 import secrets
-import time
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
@@ -14,11 +13,14 @@ from .config import Settings
 from .decision import DemoDecider, JevDecider
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .guards import guarded
-from .limits import Limits, Refused
+from .limits import Limits
 from .metrics import Metrics
 from .models import ChatRequest
 from .pipeline import Pipeline
+from .turn import Turn
 from .web import BodyLimit, ClientGone, SecurityHeaders, docs_page, while_connected
+
+TOO_SLOW = "Request exceeded its time budget"
 
 
 def create_app(settings=None, decider=None, generator=None):
@@ -111,37 +113,26 @@ def create_app(settings=None, decider=None, generator=None):
 
     @app.post("/api/chat", dependencies=[Depends(authenticate)])
     async def chat(payload: ChatRequest, request: Request):
-        try:
-            limits.enter()
-        except Refused as refused:
-            metrics.rejected.labels(refused.reason).inc()
-            raise HTTPException(
-                429, refused.message, headers={"Retry-After": str(refused.retry_after)}
-            ) from None
-        start = time.perf_counter()
-        route, outcome = "clarify", "error"
+        turn = Turn(request, limits, metrics)
         try:
             async with asyncio.timeout(settings.request_timeout):
                 plan = await while_connected(request, pipeline.plan(payload.question))
-                route = plan.route
-                request.state.log |= plan.log_fields()
-                result = await while_connected(request, pipeline.answer(plan, payload, start))
-                outcome = plan.outcome
+                turn.planned(plan)
+                answer = pipeline.answer(plan, payload, turn.started)
+                result = await while_connected(request, answer)
+                turn.outcome = plan.outcome
                 return result
         except GenerationUnavailable as failure:
-            outcome = "generation_unavailable"
+            turn.outcome = "generation_unavailable"
             wait = {"Retry-After": failure.retry_after} if failure.retry_after else None
             raise HTTPException(503, failure.message, headers=wait) from None
         except ClientGone:
-            outcome = "client_gone"
+            turn.outcome = "client_gone"
             return Response(status_code=499)  # Nobody reads it; the code is for the server's log.
         except TimeoutError:
-            outcome = "timeout"
-            raise HTTPException(504, "Request exceeded its time budget") from None
+            turn.outcome = "timeout"
+            raise HTTPException(504, TOO_SLOW) from None
         finally:
-            limits.leave()
-            request.state.log["outcome"] = outcome
-            metrics.requests.labels(route, outcome).inc()
-            metrics.latency.observe(time.perf_counter() - start)
+            turn.end()
 
     return app

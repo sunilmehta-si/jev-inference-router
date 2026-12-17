@@ -1,3 +1,5 @@
+import json
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -82,6 +84,39 @@ class LocalGenerator:
         except httpx.HTTPError as exc:
             raise failure(exc) from exc
 
+    async def stream(self, question, documents, max_tokens):
+        """Yields the answer's text in pieces, then one Generation with the whole of it."""
+        request = self.request(question, documents, max_tokens)
+        request["json"] |= {"stream": True, "stream_options": {"include_usage": True}}
+        pieces, usage, finish, done = [], {}, None, False
+        try:
+            async with self.client.stream("POST", **request) as response:
+                if response.is_error:
+                    response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line.removeprefix("data:").strip()
+                    if data == "[DONE]":
+                        done = True
+                        break
+                    chunk = json.loads(data)
+                    usage = chunk.get("usage") or usage
+                    for choice in chunk["choices"]:
+                        finish = choice.get("finish_reason") or finish
+                        if piece := (choice.get("delta") or {}).get("content"):
+                            pieces.append(piece)
+                            yield piece
+            text = "".join(pieces)
+            # A stream that just stops is an answer with its end missing, not a short answer.
+            if not (done or finish) or not text.strip():
+                raise ValueError("Incomplete answer")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise failure(exc) from exc
+        yield Generation(
+            text, usage.get("prompt_tokens"), usage.get("completion_tokens"), finish == "length"
+        )
+
     def request(self, question, documents, max_tokens):
         return {
             "url": self.settings.llm_url + "/chat/completions",
@@ -134,3 +169,9 @@ class DemoGenerator:
             "Offline demonstration: this question would be sent to your local Qwen model. "
             "No Jev or LLM API was called. Start live mode to generate an answer."
         )
+
+    async def stream(self, question, documents, max_tokens):
+        generation = await self.answer(question, documents, max_tokens)
+        for piece in re.findall(r"\S+\s*", generation.text):
+            yield piece
+        yield generation

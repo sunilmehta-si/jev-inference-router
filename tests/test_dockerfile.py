@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+from jev_router.config import Settings
+
 DOCKERFILE = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
 
 
@@ -20,3 +22,9 @@ def test_the_container_runs_as_a_non_root_user():
 
 def test_dependencies_are_installed_from_the_tested_versions():
     assert re.search(r"pip install .*-c requirements-tested\.txt", DOCKERFILE)
+
+
+def test_the_image_has_a_health_check_that_asks_the_port_it_exposes():
+    (port,) = re.findall(r"^EXPOSE (\d+)", DOCKERFILE, re.M)
+    assert int(port) == Settings().port
+    assert re.search(rf"HEALTHCHECK .*127\.0\.0\.1:{port}/healthz", DOCKERFILE, re.S)

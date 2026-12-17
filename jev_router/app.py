@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
 
+from . import __version__
 from .config import Settings
 from .decision import DecisionUnavailable, DemoDecider, JevDecider, effective_route
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
@@ -63,7 +64,7 @@ def create_app(settings=None, decider=None, generator=None):
 
     app = FastAPI(
         title="Jev Inference Router",
-        version="0.2.0",
+        version=__version__,
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

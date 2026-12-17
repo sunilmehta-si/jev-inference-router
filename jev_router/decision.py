@@ -73,6 +73,7 @@ class DecisionUnavailable(Exception):
         "upstream_error",
         "rejected",
         "invalid_response",
+        "circuit_open",
     )
 
     def __init__(self, reason):

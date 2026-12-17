@@ -20,6 +20,8 @@ VARIABLES = {
     "relevance_min": "ROUTE_RELEVANCE_MIN",
     "decision_timeout": "DECISION_TIMEOUT_SECONDS",
     "request_timeout": "REQUEST_TIMEOUT_SECONDS",
+    "breaker_failures": "JEV_BREAKER_FAILURES",
+    "breaker_seconds": "JEV_BREAKER_SECONDS",
     "requests_per_minute": "ROUTER_REQUESTS_PER_MINUTE",
     "max_active": "ROUTER_MAX_ACTIVE",
 }
@@ -43,6 +45,8 @@ class Settings:
     relevance_min: float = 1.2
     decision_timeout: float = 8.0
     request_timeout: float = 45.0
+    breaker_failures: int = 5
+    breaker_seconds: float = 30.0
     requests_per_minute: int = 30
     max_active: int = 4
 
@@ -59,11 +63,11 @@ class Settings:
         for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):
             if not 0 <= getattr(self, name) <= top:
                 yield f"{VARIABLES[name]} must be between 0 and {top}"
-        for name in ("decision_timeout", "request_timeout"):
+        for name in ("decision_timeout", "request_timeout", "breaker_seconds"):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0):
                 yield f"{VARIABLES[name]} must be a positive number of seconds"
-        for name in ("requests_per_minute", "max_active"):
+        for name in ("requests_per_minute", "max_active", "breaker_failures"):
             if getattr(self, name) < 1:
                 yield f"{VARIABLES[name]} must be at least 1"
         url = urlsplit(self.llm_url)

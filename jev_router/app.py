@@ -13,6 +13,7 @@ from . import __version__
 from .config import Settings
 from .decision import DemoDecider, JevDecider
 from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
+from .guards import Breaker
 from .limits import Limits, Refused
 from .metrics import Metrics
 from .models import ChatRequest
@@ -27,6 +28,8 @@ def create_app(settings=None, decider=None, generator=None):
         LocalGenerator(settings) if settings.mode == "live" else DemoGenerator()
     )
     metrics = Metrics()
+    if settings.mode == "live":
+        decider = Breaker(decider, metrics, settings.breaker_failures, settings.breaker_seconds)
     pipeline = Pipeline(settings, decider, generator, metrics)
     limits = Limits(settings.requests_per_minute, settings.max_active)
 

@@ -1,6 +1,6 @@
 """The router's Prometheus metrics. Every label has a short, fixed list of values."""
 
-from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
 from .decision import DecisionUnavailable
 from .generation import GenerationUnavailable
@@ -24,6 +24,11 @@ class Metrics:
         )
         for reason in DecisionUnavailable.REASONS:
             self.decision_failures.labels(reason)
+        self.circuit_open = Gauge(
+            "router_jev_circuit_open",
+            "1 while Jev is not asked because its last calls failed",
+            registry=self.registry,
+        )
         self.input_tokens = self.counter(
             "router_jev_input_tokens_total", "Jev billable input tokens"
         )

@@ -1,7 +1,7 @@
 # API
 
 Send `Authorization: Bearer <ROUTER_API_KEY>` when the router has a key, as it always does in live
-mode. The field-by-field description is at `/docs` on a running router. The examples below are run by
+mode. The field-by-field description is at `/docs` on a running router. The curl examples below are run by
 the tests.
 
 ## Ask, and read the answer as it is written

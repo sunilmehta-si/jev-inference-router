@@ -76,7 +76,8 @@ def test_the_example_file_names_only_real_variables_with_their_defaults():
     assert lines
     for variable, value in lines:
         if variable != "TYPESAFE_LOG_LEVEL":
-            assert str(defaults[variable]) == value, variable
+            default = defaults[variable]
+            assert value == (f"{default:g}" if isinstance(default, float) else default), variable
 
 
 def test_the_documentation_has_every_setting_with_its_default():

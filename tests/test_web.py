@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import re
@@ -9,6 +10,8 @@ from jev_router.app import create_app
 from jev_router.config import Settings
 from jev_router.decision import DemoDecider
 from jev_router.generation import DemoGenerator
+from jev_router.metrics import Metrics
+from jev_router.web import BodyLimit
 
 
 def client(app=None):
@@ -72,3 +75,50 @@ async def test_every_refusal_is_counted_by_reason():
         'reason="body"': 1,
         'reason="invalid"': 1,
     }
+
+
+async def post(app, messages, headers=()):
+    """Sends a POST one ASGI message at a time. Returns (status, body, messages not read)."""
+    sent = []
+    scope = {"type": "http", "method": "POST", "path": "/", "headers": list(headers)}
+
+    async def receive():
+        if messages:
+            return messages.pop(0)
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+    return sent[0]["status"], sent[1]["body"].decode(), len(messages)
+
+
+async def unreachable(scope, receive, send):
+    raise AssertionError("the application must not see a refused body")
+
+
+def part(data, more=True):
+    return {"type": "http.request", "body": data, "more_body": more}
+
+
+@pytest.mark.asyncio
+async def test_a_body_that_declares_its_size_is_refused_before_it_is_read():
+    limit = BodyLimit(unreachable, Metrics().rejected, limit=1024)
+    status, body, unread = await post(limit, [part(b"x" * 2000)], [(b"content-length", b"2000")])
+    assert (status, unread) == (413, 1) and "1 KiB" in body
+
+
+@pytest.mark.asyncio
+async def test_a_chunked_body_is_refused_at_the_first_chunk_over_the_limit():
+    limit = BodyLimit(unreachable, Metrics().rejected, limit=1024)
+    assert (await post(limit, [part(b"x" * 600)] * 4))[::2] == (413, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_body_that_never_finishes_is_given_up():
+    metrics = Metrics()
+    limit = BodyLimit(unreachable, metrics.rejected, timeout=0.05)
+    status, body, _ = await post(limit, [part(b'{"question":')])
+    assert status == 408 and "0.05 seconds" in body
+    assert samples(metrics.render().decode(), "router_rejected_total")['reason="body"'] == 1

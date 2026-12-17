@@ -1,12 +1,13 @@
 """What every request passes before and after the application: body size and headers."""
 
+import asyncio
 import base64
 import hashlib
 import re
 
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 
 CONTENT_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -39,26 +40,41 @@ def docs_page(title):
 
 
 class BodyLimit:
-    def __init__(self, app, rejected, limit=16384):
-        self.app, self.rejected, self.limit = app, rejected, limit
+    """Reads a POST body before the application sees the request: at most `limit` bytes of it,
+    and all of it within `timeout` seconds, so a slow sender cannot hold a connection open."""
+
+    def __init__(self, app, rejected, limit=16384, timeout=10):
+        self.app, self.rejected, self.limit, self.timeout = app, rejected, limit, timeout
+
+    async def refuse(self, status, detail, scope, receive, send):
+        self.rejected.labels("body").inc()
+        # The rest of the body is never read, so the connection cannot carry another request.
+        answer = JSONResponse({"detail": detail}, status, headers={"Connection": "close"})
+        await answer(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
             return await self.app(scope, receive, send)
+        too_big = 413, f"Request body exceeds {self.limit // 1024} KiB"
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > self.limit:
+            return await self.refuse(*too_big, scope, receive, send)
         chunks, size = [], 0
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            size += len(message.get("body", b""))
-            if size > self.limit:
-                self.rejected.labels("body").inc()
-                return await JSONResponse({"detail": "Request body exceeds 16 KiB"}, 413)(
-                    scope, receive, send
-                )
-            chunks.append(message)
-            if not message.get("more_body"):
-                break
+        try:
+            async with asyncio.timeout(self.timeout):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    size += len(message.get("body", b""))
+                    if size > self.limit:
+                        return await self.refuse(*too_big, scope, receive, send)
+                    chunks.append(message)
+                    if not message.get("more_body"):
+                        break
+        except TimeoutError:
+            slow = 408, f"Request body did not arrive within {self.timeout:g} seconds"
+            return await self.refuse(*slow, scope, receive, send)
 
         async def replay():
             if chunks:

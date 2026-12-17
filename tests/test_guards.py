@@ -3,8 +3,9 @@ import asyncio
 import pytest
 from test_pipeline import Decider, decision
 
+from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable
-from jev_router.guards import Breaker
+from jev_router.guards import Breaker, Cache, guarded
 from jev_router.metrics import Metrics
 
 
@@ -70,3 +71,41 @@ async def test_only_one_question_at_a_time_tests_whether_jev_is_back():
     await asyncio.gather(first, return_exceptions=True)
     release.set()
     assert await ask(breaker, 2) == ["ok", "ok"]
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_question_is_decided_once_and_costs_nothing_the_second_time():
+    jev, clock = Decider(decision(input_tokens=400, duration_ms=380)), Clock()
+    cache = Cache(jev, Metrics(), entries=10, seconds=600, clock=clock)
+    first = await cache.decide("Explain Linux", [])
+    again = await cache.decide("Explain Linux", [])
+    assert (first.cached, first.input_tokens) == (False, 400)
+    assert (again.cached, again.input_tokens, again.duration_ms) == (True, 0, 0)
+    assert again.probabilities == first.probabilities and jev.calls == 1
+    clock.now += 600
+    assert (await cache.decide("Explain Linux", [])).cached is False
+    assert "Explain Linux" not in repr(cache.kept)
+
+
+@pytest.mark.asyncio
+async def test_the_cache_forgets_the_question_not_asked_for_longest():
+    jev = Decider(decision())
+    cache = Cache(jev, Metrics(), entries=2)
+    for question in ("a", "b", "a", "c", "a", "b"):
+        await cache.decide(question, [])
+    assert jev.calls == 4, "a, b and c once each, and b again after c pushed it out"
+
+
+@pytest.mark.asyncio
+async def test_a_failure_is_not_remembered():
+    jev = Decider(DecisionUnavailable("rejected"))
+    cache = Cache(jev, Metrics())
+    await ask(cache)
+    jev.result = decision()
+    assert await ask(cache) == ["ok"]
+
+
+def test_the_settings_choose_the_guards():
+    jev = Decider(decision())
+    assert isinstance(guarded(jev, Metrics(), Settings()), Cache)
+    assert isinstance(guarded(jev, Metrics(), Settings(cache_entries=0)), Breaker)

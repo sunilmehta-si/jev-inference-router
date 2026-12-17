@@ -1,6 +1,8 @@
 """What stands between a question and a paid Jev call. Each guard is a decider around another."""
 
+import hashlib
 import time
+from collections import OrderedDict
 
 from .decision import DecisionUnavailable
 
@@ -52,3 +54,38 @@ class Breaker(Guard):
             if probe:
                 self.probing = False
             self.metrics.circuit_open.set(self.open)
+
+
+class Cache(Guard):
+    """Remembers the decision for a question, so asking it again costs nothing.
+
+    Only a hash of the question is kept, so the process still holds no questions. The documents
+    need no key of their own: they ship with the application and follow from the question."""
+
+    def __init__(self, inner, metrics, entries=500, seconds=600.0, clock=time.monotonic):
+        super().__init__(inner, metrics)
+        self.entries, self.seconds, self.clock = entries, seconds, clock
+        self.kept = OrderedDict()
+
+    async def decide(self, question, documents, reverse=False):
+        key = hashlib.sha256(f"{reverse}:{question}".encode()).digest()
+        decision, expires = self.kept.get(key, (None, 0))
+        if self.clock() < expires:
+            self.kept.move_to_end(key)
+            self.metrics.cache.labels("hit").inc()
+            return decision.model_copy(update={"cached": True, "input_tokens": 0, "duration_ms": 0})
+        self.metrics.cache.labels("miss").inc()
+        decision = await self.inner.decide(question, documents, reverse)
+        self.kept[key] = decision, self.clock() + self.seconds
+        self.kept.move_to_end(key)
+        while len(self.kept) > self.entries:
+            self.kept.popitem(last=False)
+        return decision
+
+
+def guarded(decider, metrics, settings):
+    """`decider` behind the guards the settings ask for. A remembered decision passes none."""
+    decider = Breaker(decider, metrics, settings.breaker_failures, settings.breaker_seconds)
+    if settings.cache_entries:
+        decider = Cache(decider, metrics, settings.cache_entries, settings.cache_seconds)
+    return decider

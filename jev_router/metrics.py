@@ -31,6 +31,13 @@ class Metrics:
         )
         for agree in ("yes", "no"):
             self.rules_agree.labels(agree)
+        self.cache = self.counter(
+            "router_decision_cache_total",
+            "Questions whose decision was remembered, or not",
+            ["result"],
+        )
+        for result in ("hit", "miss"):
+            self.cache.labels(result)
         self.circuit_open = Gauge(
             "router_jev_circuit_open",
             "1 while Jev is not asked because its last calls failed",

@@ -78,7 +78,8 @@ class Pipeline:
             plan = self.without_decision(question, documents)
             plan.decision_ms = elapsed_ms(started)
             return plan
-        self.metrics.decision_latency.observe(decision.duration_ms / 1000)
+        if not decision.cached:
+            self.metrics.decision_latency.observe(decision.duration_ms / 1000)
         if decision.source == "jev":
             self.metrics.input_tokens.inc(decision.input_tokens or 0)
         route, reason, relevant = self.policy.apply(decision, documents)

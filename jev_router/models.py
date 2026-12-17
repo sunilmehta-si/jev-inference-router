@@ -31,6 +31,8 @@ class Decision(BaseModel):
     # None when Jev did not report its usage; the decision itself is still good.
     input_tokens: int | None = Field(default=0, ge=0)
     duration_ms: float = Field(default=0, ge=0)
+    # Taken from an earlier answer to the same question: no call, no cost.
+    cached: bool = False
     source: Literal["jev", "demo", "rules", "local_qwen"] = "jev"
 
     @model_validator(mode="after")

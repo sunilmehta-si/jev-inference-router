@@ -48,7 +48,7 @@ def create_app(settings=None, decider=None, generator=None):
     )
     knowledge = Knowledge()
     metrics = Metrics()
-    limits = Limits()
+    limits = Limits(settings.requests_per_minute, settings.max_active)
 
     @asynccontextmanager
     async def lifespan(app):

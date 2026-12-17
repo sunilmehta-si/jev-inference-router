@@ -155,6 +155,19 @@ async def test_deadline_cancels_work_and_releases_capacity():
 
 
 @pytest.mark.asyncio
+async def test_the_limits_come_from_the_settings():
+    app = create_app(Settings(requests_per_minute=2), DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        codes = [
+            (await client.post("/api/chat", json={"question": "hello"})).status_code
+            for _ in range(3)
+        ]
+    assert codes == [200, 200, 429]
+
+
+@pytest.mark.asyncio
 async def test_inflight_limit():
     class Blocked(DemoDecider):
         async def decide(self, *args):

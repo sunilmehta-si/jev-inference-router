@@ -1,0 +1,77 @@
+import re
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from jev_router import config
+from jev_router.config import VARIABLES, ConfigError, Settings
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def env(monkeypatch):
+    """Only the variables a test sets: no .env file, nothing from this shell."""
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+    for variable in [*VARIABLES.values(), "TYPESAFE_LOG_LEVEL"]:
+        monkeypatch.delenv(variable, raising=False)
+    return lambda **values: [monkeypatch.setenv(k, v) for k, v in values.items()]
+
+
+def test_unset_and_blank_variables_mean_the_defaults(env):
+    env(LLM_MODEL="", ROUTE_CONFIDENCE_MIN="  ")
+    assert Settings.from_env() == Settings()
+
+
+def test_every_setting_has_a_variable():
+    assert set(VARIABLES) == {f.name for f in fields(Settings)}
+
+
+def test_values_are_read_with_their_types(env):
+    env(
+        ROUTE_CONFIDENCE_MIN="0.7",
+        ROUTER_MAX_ACTIVE="9",
+        LLM_BASE_URL="http://gateway:8000/v1/",
+        ROUTER_API_KEY=" key-with-a-space-around-it \n",
+    )
+    settings = Settings.from_env()
+    assert (settings.confidence_min, settings.max_active) == (0.7, 9)
+    assert settings.llm_url == "http://gateway:8000/v1"
+    assert settings.router_key == "key-with-a-space-around-it"
+
+
+def test_a_blank_key_does_not_count_as_a_key_in_live_mode(env):
+    env(ROUTER_MODE="live", TYPESAFE_API_KEY="t" * 24, ROUTER_API_KEY="   ")
+    with pytest.raises(ConfigError, match="Live mode requires"):
+        Settings.from_env()
+
+
+def test_every_problem_is_named_at_once_and_no_value_is_shown(env):
+    env(
+        ROUTER_MODE="prod-secret",
+        ROUTE_CONFIDENCE_MIN="high-secret",
+        ROUTER_MAX_ACTIVE="0",
+        REQUEST_TIMEOUT_SECONDS="nan",
+        LLM_BASE_URL="gateway-secret:8000",
+    )
+    with pytest.raises(ConfigError) as error:
+        Settings.from_env()
+    for variable in (
+        "ROUTER_MODE",
+        "ROUTE_CONFIDENCE_MIN",
+        "ROUTER_MAX_ACTIVE",
+        "REQUEST_TIMEOUT_SECONDS",
+        "LLM_BASE_URL",
+    ):
+        assert variable in str(error.value)
+    assert "secret" not in str(error.value)
+
+
+def test_the_example_file_names_only_real_variables_with_their_defaults():
+    defaults = {VARIABLES[f.name]: f.default for f in fields(Settings)}
+    lines = re.findall(r"^([A-Z_]+)=(.*)$", (ROOT / ".env.example").read_text(), re.M)
+    assert lines
+    for variable, value in lines:
+        if variable != "TYPESAFE_LOG_LEVEL":
+            assert str(defaults[variable]) == value, variable

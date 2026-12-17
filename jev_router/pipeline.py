@@ -14,6 +14,18 @@ CLARIFY = (
     "This application can explain and recommend steps; it does not execute infrastructure changes."
 )
 
+# What to ask for depends on why there was no answer; any other reason asks for context.
+CLARIFICATIONS = {
+    "low_confidence": (
+        "It is not clear what kind of question this is. Say whether you want a general "
+        "explanation or something about this router, and add the detail that decides it."
+    ),
+    "no_relevant_document": (
+        "This reads as a question about this router, but none of its documents answer it. "
+        "Name the setting, limit, or behavior you mean."
+    ),
+}
+
 
 def configuration_answer(question, settings):
     text = question.lower().rstrip("?. ")
@@ -74,7 +86,7 @@ class Pipeline:
         if decision.source == "jev":
             self.metrics.input_tokens.inc(decision.input_tokens or 0)
         route, reason, relevant = self.policy.apply(decision, documents)
-        text = CLARIFY if route == "clarify" else None
+        text = CLARIFICATIONS.get(reason, CLARIFY) if route == "clarify" else None
         return Plan(
             route,
             reason,

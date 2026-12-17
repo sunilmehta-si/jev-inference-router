@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass, field
 
 from .decision import DecisionUnavailable
+from .generation import Generation, GenerationUnavailable
 from .policy import Policy
 from .pricing import cost_usd
 from .retrieval import Knowledge
@@ -106,13 +107,29 @@ class Pipeline:
         # No call was made for a fixed answer. A failed call may still have been billed.
         return 0 if plan.outcome == "ok" else None
 
+    async def generate(self, payload, plan):
+        try:
+            generation = await self.generator.answer(
+                payload.question, plan.documents, payload.max_tokens
+            )
+        except GenerationUnavailable as failure:
+            self.metrics.generation_failures.labels(failure.reason).inc()
+            raise
+        self.metrics.count_tokens(generation)
+        return generation
+
     async def answer(self, plan, payload, started):
         generating = time.perf_counter()
-        text = plan.text
-        if text is None:
-            text = await self.generator.answer(payload.question, plan.documents, payload.max_tokens)
+        generation = Generation(plan.text)
+        if plan.text is None:
+            generation = await self.generate(payload, plan)
         return self.describe(plan) | {
-            "answer": text,
+            "answer": generation.text,
+            "truncated": generation.truncated,
+            "usage": {
+                "prompt_tokens": generation.prompt_tokens,
+                "completion_tokens": generation.completion_tokens,
+            },
             "timing": {
                 "decision_ms": plan.decision_ms,
                 "generation_ms": elapsed_ms(generating),

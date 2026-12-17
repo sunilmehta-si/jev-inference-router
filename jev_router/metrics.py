@@ -3,6 +3,7 @@
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
 
 from .decision import DecisionUnavailable
+from .generation import GenerationUnavailable
 
 
 class Metrics:
@@ -26,6 +27,23 @@ class Metrics:
         self.input_tokens = self.counter(
             "router_jev_input_tokens_total", "Jev billable input tokens"
         )
+
+        self.generation_failures = self.counter(
+            "router_generation_failures_total", "Questions the local model left open", ["reason"]
+        )
+        for reason in GenerationUnavailable.MESSAGES:
+            self.generation_failures.labels(reason)
+        self.tokens = self.counter(
+            "router_llm_tokens_total", "Tokens the local model reported", ["kind"]
+        )
+        self.truncated = self.counter(
+            "router_truncated_answers_total", "Answers cut off at max_tokens"
+        )
+
+    def count_tokens(self, generation):
+        self.tokens.labels("prompt").inc(generation.prompt_tokens or 0)
+        self.tokens.labels("completion").inc(generation.completion_tokens or 0)
+        self.truncated.inc(generation.truncated)
 
     def counter(self, name, text, labels=()):
         return Counter(name, text, labels, registry=self.registry)

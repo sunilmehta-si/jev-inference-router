@@ -114,11 +114,10 @@ def create_app(settings=None, decider=None, generator=None):
                 result = await while_connected(request, pipeline.answer(plan, payload, start))
                 outcome = plan.outcome
                 return result
-        except GenerationUnavailable:
+        except GenerationUnavailable as failure:
             outcome = "generation_unavailable"
-            raise HTTPException(
-                503, "Local Qwen gateway unavailable. Check port 8000 and LLM_API_KEY."
-            ) from None
+            wait = {"Retry-After": failure.retry_after} if failure.retry_after else None
+            raise HTTPException(503, failure.message, headers=wait) from None
         except ClientGone:
             outcome = "client_gone"
             return Response(status_code=499)  # Nobody reads it; the code is for the server's log.

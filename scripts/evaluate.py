@@ -116,7 +116,7 @@ async def run(args):
                         + "\nCandidate project passages: "
                         + json.dumps(docs)
                     )
-                    answer = await generator.answer(prompt, [], 64)
+                    answer = (await generator.answer(prompt, [], 64)).text
                     answer = answer.strip()
                     if answer.startswith("```"):
                         answer = answer.split("\n", 1)[1].rsplit("```", 1)[0].strip()

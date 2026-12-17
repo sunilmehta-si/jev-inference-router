@@ -17,10 +17,9 @@ from .limits import Limits
 from .metrics import Metrics
 from .models import ChatRequest
 from .pipeline import Pipeline
+from .streaming import TOO_SLOW, TurnResponse, events, json_lines
 from .turn import Turn
 from .web import BodyLimit, ClientGone, SecurityHeaders, docs_page, while_connected
-
-TOO_SLOW = "Request exceeded its time budget"
 
 
 def create_app(settings=None, decider=None, generator=None):
@@ -134,5 +133,12 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(504, TOO_SLOW) from None
         finally:
             turn.end()
+
+    @app.post("/api/chat/stream", dependencies=[Depends(authenticate)])
+    async def chat_stream(payload: ChatRequest, request: Request):
+        """One JSON object a line: `decision`, then `text` pieces, then `done` or `error`."""
+        turn = Turn(request, limits, metrics)
+        body = json_lines(events(turn, pipeline, payload, settings.request_timeout))
+        return TurnResponse(turn, body, "application/x-ndjson")
 
     return app

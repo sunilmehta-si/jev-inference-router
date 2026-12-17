@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from contextlib import aclosing
 from dataclasses import dataclass, field
 
 from .decision import DecisionUnavailable, rule_route
@@ -189,8 +190,37 @@ class Pipeline:
         generation = Generation(plan.text)
         if plan.text is None:
             generation = await self.generate(payload, plan)
-        return self.describe(plan) | {
-            "answer": generation.text,
+        result = self.result(plan, generation, generating, started)
+        return self.describe(plan) | {"answer": generation.text} | result
+
+    async def stream(self, plan, payload, started):
+        """Events of type `text`, then one of type `done`."""
+        generating, first = time.perf_counter(), None
+        generation = Generation(plan.text)
+        if plan.text is not None:
+            yield {"type": "text", "text": plan.text}
+        else:
+            pieces = self.generator.stream(payload.question, plan.documents, payload.max_tokens)
+            try:
+                async with aclosing(pieces):
+                    async for piece in pieces:
+                        if isinstance(piece, Generation):
+                            generation = piece
+                            continue
+                        if first is None:
+                            first = elapsed_ms(started)
+                            self.metrics.first_text.observe(first / 1000)
+                        yield {"type": "text", "text": piece}
+            except GenerationUnavailable as failure:
+                self.metrics.generation_failures.labels(failure.reason).inc()
+                raise
+            self.metrics.count_tokens(generation)
+        result = self.result(plan, generation, generating, started)
+        result["timing"]["first_text_ms"] = first
+        yield {"type": "done"} | result
+
+    def result(self, plan, generation, generating, started):
+        return {
             "truncated": generation.truncated,
             "usage": {
                 "prompt_tokens": generation.prompt_tokens,

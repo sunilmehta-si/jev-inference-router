@@ -18,6 +18,9 @@ class Metrics:
         for reason in ("auth", "rate", "active", "body", "invalid"):
             self.rejected.labels(reason)
         self.latency = self.histogram("router_request_seconds", "Total request latency")
+        self.first_text = self.histogram(
+            "router_first_text_seconds", "From the question to the first text of a streamed answer"
+        )
         self.decision_latency = self.histogram("router_decision_seconds", "Decision latency")
         self.decision_failures = self.counter(
             "router_jev_failures_total", "Jev calls without a usable decision", ["reason"]

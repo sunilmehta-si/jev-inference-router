@@ -122,3 +122,41 @@ async def test_a_body_that_never_finishes_is_given_up():
     status, body, _ = await post(limit, [part(b'{"question":')])
     assert status == 408 and "0.05 seconds" in body
     assert samples(metrics.render().decode(), "router_rejected_total")['reason="body"'] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_leaves_stops_the_work_and_frees_its_slot():
+    class Slow(DemoDecider):
+        cancelled = False
+
+        async def decide(self, *args):
+            deciding.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                self.cancelled = True
+
+    deciding, slow, sent = asyncio.Event(), Slow(), []
+    app = create_app(Settings(max_active=1), slow, DemoGenerator())
+    messages = [part(b'{"question": "Explain Linux"}', more=False)]
+
+    async def receive():
+        if messages:
+            return messages.pop(0)
+        await deciding.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/api/chat", "query_string": b""}
+    headers = [(b"content-type", b"application/json")]
+    await asyncio.wait_for(app(scope | {"headers": headers}, receive, send), 2)
+    assert slow.cancelled
+    async with client(app) as c:
+        text = (await c.get("/metrics")).text
+        outcome = 'outcome="client_gone",route="clarify"'
+        assert samples(text, "router_requests_total") == {outcome: 1}
+        slow.decide = DemoDecider().decide
+        answer = await c.post("/api/chat", json={"question": "Explain Linux"})
+        assert answer.status_code == 200, "the one slot is free again"

@@ -103,3 +103,27 @@ class SecurityHeaders:
             await send(message)
 
         await self.app(scope, receive, with_headers)
+
+
+class ClientGone(Exception):
+    """The caller closed the connection, so nobody is waiting for the answer."""
+
+
+async def while_connected(request, work):
+    """Awaits `work`, and cancels it if the client disconnects first."""
+
+    async def disconnected():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    task, gone = asyncio.create_task(work), asyncio.create_task(disconnected())
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise ClientGone
+        return task.result()
+    finally:
+        for each in (task, gone):
+            each.cancel()
+        # The work's own cleanup is over before the caller's slot is given back.
+        await asyncio.gather(task, gone, return_exceptions=True)

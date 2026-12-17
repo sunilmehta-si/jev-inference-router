@@ -17,7 +17,7 @@ from .limits import Limits, Refused
 from .metrics import Metrics
 from .models import ChatRequest
 from .pipeline import Pipeline
-from .web import BodyLimit, SecurityHeaders, docs_page
+from .web import BodyLimit, ClientGone, SecurityHeaders, docs_page, while_connected
 
 
 def create_app(settings=None, decider=None, generator=None):
@@ -97,7 +97,7 @@ def create_app(settings=None, decider=None, generator=None):
         return FileResponse(str(files("jev_router").joinpath("static", name)))
 
     @app.post("/api/chat", dependencies=[Depends(authenticate)])
-    async def chat(payload: ChatRequest):
+    async def chat(payload: ChatRequest, request: Request):
         try:
             limits.enter()
         except Refused as refused:
@@ -109,9 +109,9 @@ def create_app(settings=None, decider=None, generator=None):
         route, outcome = "clarify", "error"
         try:
             async with asyncio.timeout(settings.request_timeout):
-                plan = await pipeline.plan(payload.question)
+                plan = await while_connected(request, pipeline.plan(payload.question))
                 route = plan.route
-                result = await pipeline.answer(plan, payload, start)
+                result = await while_connected(request, pipeline.answer(plan, payload, start))
                 outcome = plan.outcome
                 return result
         except GenerationUnavailable:
@@ -119,6 +119,9 @@ def create_app(settings=None, decider=None, generator=None):
             raise HTTPException(
                 503, "Local Qwen gateway unavailable. Check port 8000 and LLM_API_KEY."
             ) from None
+        except ClientGone:
+            outcome = "client_gone"
+            return Response(status_code=499)  # Nobody reads it; the code is for the server's log.
         except TimeoutError:
             outcome = "timeout"
             raise HTTPException(504, "Request exceeded its time budget") from None

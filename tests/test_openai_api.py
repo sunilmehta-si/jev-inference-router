@@ -211,3 +211,17 @@ async def test_a_body_that_is_not_json_is_named_as_such():
 async def test_one_answer_may_be_asked_for_explicitly(n):
     response = await complete(Generation("Linux is"), n=n)
     assert response.status_code == 200 and len(response.json()["choices"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_model_list_has_every_field_of_openais_model_object():
+    app = create_app(LIVE, DemoDecider(), DemoGenerator())
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        first = (await client.get("/v1/models", headers=KEY)).json()
+        again = (await client.get("/v1/models", headers=KEY)).json()
+    assert first["object"] == "list" and first == again
+    (model,) = first["data"]
+    assert set(model) == {"id", "object", "created", "owned_by"}
+    assert (model["id"], model["object"]) == ("jev-router", "model")
+    assert isinstance(model["created"], int) and model["created"] > 1_700_000_000

@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+import time
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
@@ -172,9 +173,17 @@ def create_app(settings=None, decider=None, generator=None):
         body = json_lines(events(turn, pipeline, payload, settings.request_timeout))
         return TurnResponse(turn, body, "application/x-ndjson")
 
+    # OpenAI's model object requires `created`; the router's model exists since it started.
+    started = int(time.time())
+
     @app.get("/v1/models", dependencies=[Depends(authenticate)])
     async def models():
-        model = {"id": openai_api.MODEL, "object": "model", "owned_by": "jev-inference-router"}
+        model = {
+            "id": openai_api.MODEL,
+            "object": "model",
+            "created": started,
+            "owned_by": "jev-inference-router",
+        }
         return {"object": "list", "data": [model]}
 
     @app.post("/v1/chat/completions", dependencies=[Depends(authenticate)])

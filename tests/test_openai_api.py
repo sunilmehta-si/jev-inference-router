@@ -102,3 +102,28 @@ async def test_the_key_is_needed_and_failures_keep_their_status():
     assert (response.status_code, list(response.json())) == (401, ["error"])
     response = await complete(GenerationUnavailable("overloaded", retry_after="7"))
     assert (response.status_code, response.headers["retry-after"]) == (503, "7")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method, path, status",
+    [("GET", "/v1/embeddings", 404), ("POST", "/v1/models", 405)],
+)
+async def test_an_unknown_path_or_method_under_v1_is_an_openai_error(method, path, status):
+    app = create_app(LIVE, DemoDecider(), DemoGenerator())
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.request(method, path, headers=KEY)
+    assert response.status_code == status
+    assert response.json()["error"]["type"] == "invalid_request_error"
+    if status == 405:
+        assert response.headers["allow"] == "GET"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_path_elsewhere_keeps_the_plain_error():
+    app = create_app(LIVE, DemoDecider(), DemoGenerator())
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/nowhere")
+    assert (response.status_code, response.json()) == (404, {"detail": "Not Found"})

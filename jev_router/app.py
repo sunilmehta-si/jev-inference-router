@@ -10,6 +10,7 @@ from fastapi.exception_handlers import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, accesslog, openai_api
 from .config import Settings
@@ -63,7 +64,8 @@ def create_app(settings=None, decider=None, generator=None):
             return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
         return await request_validation_exception_handler(request, exc)
 
-    @app.exception_handler(HTTPException)
+    # Starlette's own: an unknown path or method under /v1 is answered in OpenAI's shape too.
+    @app.exception_handler(StarletteHTTPException)
     async def refused(request, exc):
         if request.url.path.startswith("/v1/"):
             return openai_api.error(exc.status_code, exc.detail, exc.headers)

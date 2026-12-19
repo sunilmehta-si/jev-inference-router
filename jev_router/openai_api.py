@@ -9,7 +9,7 @@ from contextlib import aclosing
 from typing import Literal
 
 from fastapi.responses import JSONResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .models import ChatRequest
 
@@ -31,10 +31,17 @@ class CompletionRequest(BaseModel):
     model: Literal["jev-router"]
     messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(
-        default=192, validation_alias=AliasChoices("max_tokens", "max_completion_tokens")
+        default=ChatRequest.model_fields["max_tokens"].default,
+        validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
     stream: bool = False
     stream_options: StreamOptions | None = None
+
+    @field_validator("max_tokens", mode="before")
+    @classmethod
+    def unset_when_null(cls, value):
+        """Clients send `"max_tokens": null` to set no limit of their own: the default applies."""
+        return cls.model_fields["max_tokens"].default if value is None else value
 
     @model_validator(mode="after")
     def one_question(self):

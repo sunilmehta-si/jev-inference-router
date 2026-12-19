@@ -7,6 +7,7 @@ from jev_router.app import create_app
 from jev_router.config import Settings
 from jev_router.decision import DemoDecider
 from jev_router.generation import DemoGenerator, Generation, GenerationUnavailable
+from jev_router.models import ChatRequest
 
 KEY = {"Authorization": "Bearer " + "r" * 24}
 LIVE = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
@@ -127,3 +128,18 @@ async def test_an_unknown_path_elsewhere_keeps_the_plain_error():
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/nowhere")
     assert (response.status_code, response.json()) == (404, {"detail": "Not Found"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["max_tokens", "max_completion_tokens"])
+async def test_a_null_max_tokens_takes_the_default(field):
+    generator = Answer(Generation("Linux is"))
+    app = create_app(LIVE, DemoDecider(), generator)
+    question = {"model": "jev-router", "messages": [{"role": "user", "content": "Explain Linux"}]}
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/chat/completions", json=question | {field: None}, headers=KEY
+        )
+    assert response.status_code == 200
+    assert generator.asked[2] == ChatRequest.model_fields["max_tokens"].default

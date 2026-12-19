@@ -172,8 +172,8 @@ class Pipeline:
     def cost(self, plan):
         if plan.decision:
             return cost_usd(plan.decision.input_tokens)
-        # No call was made, or one failed and may still have been billed.
-        return 0 if plan.failure in (None, "circuit_open", "budget") else None
+        # No call was made, Jev turned it away, or it failed and may still have been billed.
+        return 0 if plan.failure in (None, *DecisionUnavailable.UNBILLED) else None
 
     async def generate(self, payload, plan):
         try:

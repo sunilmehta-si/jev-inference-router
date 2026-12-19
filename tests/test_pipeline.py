@@ -3,6 +3,7 @@ import pytest
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable, DemoDecider
 from jev_router.generation import DemoGenerator
+from jev_router.guards import Budget
 from jev_router.metrics import Metrics
 from jev_router.models import Decision
 from jev_router.pipeline import CLARIFY, Pipeline
@@ -96,3 +97,20 @@ async def test_the_fixed_answers_follow_the_settings():
     assert "127.0.0.1:9000" in (await fixed.plan("What port does this router use?")).text
     assert "demo mode" in (await fixed.plan("What is the router mode?")).text
     assert fixed.decider.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", DecisionUnavailable.REASONS)
+async def test_the_cost_of_a_failed_call_agrees_with_the_budget(reason):
+    """The answer and the budget count the same failure the same way: free, or unknown."""
+    failing = pipeline(DecisionUnavailable(reason))
+    shown = failing.describe(await failing.plan("Explain Linux"))["estimated_jev_cost_usd"]
+    budget = Budget(Decider(DecisionUnavailable(reason)), Metrics(), usd=1.0)
+    budget.dearest = 0.5
+    with pytest.raises(DecisionUnavailable):
+        await budget.decide("Explain Linux", [])
+    counted = budget.spent
+    if reason in DecisionUnavailable.UNBILLED:
+        assert (shown, counted) == (0, 0)
+    else:
+        assert (shown, counted) == (None, 0.5)

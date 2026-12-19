@@ -93,9 +93,6 @@ class Budget(Guard):
     reported no tokens, timed out, or was dropped when its caller left may be billed all the same.
     """
 
-    # Jev turned these away, or never saw them.
-    FREE = {"auth", "rate_limited", "unreachable", "rejected", "circuit_open"}
-
     def __init__(self, inner, metrics, usd, today=lambda: datetime.now(UTC).date()):
         super().__init__(inner, metrics)
         self.usd, self.today = usd, today
@@ -112,7 +109,7 @@ class Budget(Guard):
             cost = cost_usd(decision.input_tokens)
             return decision
         except DecisionUnavailable as failure:
-            cost = 0.0 if failure.reason in self.FREE else None
+            cost = 0.0 if failure.reason in failure.UNBILLED else None
             raise
         finally:
             self.dearest = max(self.dearest, cost or 0.0)

@@ -9,7 +9,16 @@ from contextlib import aclosing
 from typing import Literal
 
 from fastapi.responses import JSONResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from .models import ChatRequest
 
@@ -59,7 +68,15 @@ class CompletionRequest(BaseModel):
     def one_question(self):
         if [m.role for m in self.messages] != ["user"]:
             raise ValueError("Send one user message: this router keeps no conversation")
-        self.question  # noqa: B018 - the limits of the question are checked here
+        try:
+            self.question  # noqa: B018 - the limits of the question are checked here
+        except ValidationError as invalid:
+            # The caller sent no `question`: name the field they did send.
+            first = invalid.errors()[0]
+            field = {"question": "messages.0.content"}.get(first["loc"][0], first["loc"][0])
+            raise PydanticCustomError(
+                "invalid_question", "{field}: {message}", {"field": field, "message": first["msg"]}
+            ) from None
         return self
 
     @property

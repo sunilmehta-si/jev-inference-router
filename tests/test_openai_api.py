@@ -86,7 +86,7 @@ async def test_a_stream_that_fails_has_an_error_and_no_done():
             "keeps no conversation",
         ),
         ({"messages": [{"role": "system", "content": "x"}]}, "one user message"),
-        ({"messages": [{"role": "user", "content": " "}]}, "question"),
+        ({"messages": [{"role": "user", "content": " "}]}, "messages.0.content"),
         ({"max_completion_tokens": 5000}, "512"),
     ],
 )
@@ -168,3 +168,24 @@ async def test_a_part_that_is_not_text_is_refused():
     response, generator = await ask_with(parts)
     assert response.status_code == 400
     assert not hasattr(generator, "asked")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content, max_tokens, message",
+    [
+        ("   ", 192, "messages.0.content: Value error, Question cannot be blank"),
+        ("x" * 4001, 192, "messages.0.content: String should have at most 4000 characters"),
+        ("Explain Linux", 8, "max_tokens: Input should be greater than or equal to 16"),
+    ],
+)
+async def test_an_invalid_question_names_the_field_the_caller_sent(content, max_tokens, message):
+    question = {"model": "jev-router", "messages": [{"role": "user", "content": content}]}
+    app = create_app(LIVE, DemoDecider(), DemoGenerator())
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/chat/completions", json=question | {"max_tokens": max_tokens}, headers=KEY
+        )
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == message

@@ -26,8 +26,17 @@ class GenerationUnavailable(Exception):
         self.retry_after = retry_after
 
 
+class StreamError(Exception):
+    """An error event in a stream that had started with 200.
+
+    vLLM sends {"error": {...}} and then [DONE] when generation fails mid-answer. Its code is 400
+    for any exception, so it says nothing about the cause: it is the model failing to answer."""
+
+
 def failure(exc):
     """The GenerationUnavailable for an exception raised while asking for an answer."""
+    if isinstance(exc, StreamError):
+        return GenerationUnavailable("upstream_error")
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         if status in (401, 403):
@@ -101,6 +110,8 @@ class LocalGenerator:
                         done = True
                         break
                     chunk = json.loads(data)
+                    if isinstance(chunk, dict) and "error" in chunk:
+                        raise StreamError
                     usage = chunk.get("usage") or usage
                     for choice in chunk["choices"]:
                         finish = choice.get("finish_reason") or finish
@@ -111,7 +122,14 @@ class LocalGenerator:
             # A stream that just stops is an answer with its end missing, not a short answer.
             if not (done or finish) or not text.strip():
                 raise ValueError("Incomplete answer")
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        except (
+            httpx.HTTPError,
+            StreamError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as exc:
             raise failure(exc) from exc
         yield Generation(
             text, usage.get("prompt_tokens"), usage.get("completion_tokens"), finish == "length"

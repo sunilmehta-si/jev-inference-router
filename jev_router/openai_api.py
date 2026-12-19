@@ -57,6 +57,8 @@ class CompletionRequest(BaseModel):
     )
     stream: bool = False
     stream_options: StreamOptions | None = None
+    # One answer per question: asking for more and getting one would go unnoticed.
+    n: Literal[1] | None = None
 
     @field_validator("max_tokens", mode="before")
     @classmethod

@@ -88,6 +88,7 @@ async def test_a_stream_that_fails_has_an_error_and_no_done():
         ({"messages": [{"role": "system", "content": "x"}]}, "one user message"),
         ({"messages": [{"role": "user", "content": " "}]}, "messages.0.content"),
         ({"max_completion_tokens": 5000}, "512"),
+        ({"n": 2}, "n: Input should be 1"),
     ],
 )
 async def test_what_the_router_cannot_do_is_refused_in_the_openai_error_shape(body, says):
@@ -203,3 +204,10 @@ async def test_a_body_that_is_not_json_is_named_as_such():
         )
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "The request body is not valid JSON"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("n", [1, None])
+async def test_one_answer_may_be_asked_for_explicitly(n):
+    response = await complete(Generation("Linux is"), n=n)
+    assert response.status_code == 200 and len(response.json()["choices"]) == 1

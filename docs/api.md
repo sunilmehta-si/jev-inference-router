@@ -49,5 +49,5 @@ print(answer.choices[0].message.content, answer.router["route"])
 response's `router` field; in a stream, in the first chunk's.
 
 Two things differ from a model's own API. The router answers one question at a time, so a conversation
-or a system message is refused with 400, and not silently shortened. And parameters that it does not
+or a system message is refused with 400, and not silently shortened; so is `n` above 1. And parameters that it does not
 use, such as `temperature`, are accepted and have no effect.

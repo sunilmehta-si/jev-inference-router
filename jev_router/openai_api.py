@@ -16,9 +16,21 @@ from .models import ChatRequest
 MODEL = "jev-router"
 
 
+class TextPart(BaseModel):
+    type: Literal["text"]
+    text: str
+
+
 class Message(BaseModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
-    content: str
+    # A string, or a list of parts as newer clients send it; only text parts can be routed.
+    content: str | list[TextPart]
+
+    @property
+    def text(self):
+        if isinstance(self.content, str):
+            return self.content
+        return "\n".join(part.text for part in self.content)
 
 
 class StreamOptions(BaseModel):
@@ -52,7 +64,7 @@ class CompletionRequest(BaseModel):
 
     @property
     def question(self):
-        return ChatRequest(question=self.messages[0].content, max_tokens=self.max_tokens)
+        return ChatRequest(question=self.messages[0].text, max_tokens=self.max_tokens)
 
     @property
     def with_usage(self):

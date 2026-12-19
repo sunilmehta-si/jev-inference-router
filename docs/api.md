@@ -45,7 +45,7 @@ answer = client.chat.completions.create(
 print(answer.choices[0].message.content, answer.router["route"])
 ```
 
-`stream` and `stream_options.include_usage` work too. The route, the reason and the decision are in the
+`stream` and `stream_options.include_usage` work too, and `content` may be a list of text parts. The route, the reason and the decision are in the
 response's `router` field; in a stream, in the first chunk's.
 
 Two things differ from a model's own API. The router answers one question at a time, so a conversation

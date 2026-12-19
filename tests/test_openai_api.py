@@ -143,3 +143,28 @@ async def test_a_null_max_tokens_takes_the_default(field):
         )
     assert response.status_code == 200
     assert generator.asked[2] == ChatRequest.model_fields["max_tokens"].default
+
+
+async def ask_with(content):
+    generator = Answer(Generation("Linux is"))
+    app = create_app(LIVE, DemoDecider(), generator)
+    question = {"model": "jev-router", "messages": [{"role": "user", "content": content}]}
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post("/v1/chat/completions", json=question, headers=KEY), generator
+
+
+@pytest.mark.asyncio
+async def test_a_message_of_text_parts_is_one_question():
+    parts = [{"type": "text", "text": "Explain"}, {"type": "text", "text": "Linux"}]
+    response, generator = await ask_with(parts)
+    assert response.status_code == 200
+    assert generator.asked[0] == "Explain\nLinux"
+
+
+@pytest.mark.asyncio
+async def test_a_part_that_is_not_text_is_refused():
+    parts = [{"type": "image_url", "image_url": {"url": "data:,"}}]
+    response, generator = await ask_with(parts)
+    assert response.status_code == 400
+    assert not hasattr(generator, "asked")

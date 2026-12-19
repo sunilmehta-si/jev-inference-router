@@ -187,3 +187,29 @@ async def test_a_caller_without_the_key_learns_nothing_about_the_request_format(
         response = await client.post("/api/chat", json={"question": "", "unknown": 1})
         assert response.status_code == 401
         assert response.json() == {"detail": "Invalid router API key"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "header, status",
+    [
+        ("Bearer " + "r" * 24, 200),
+        ("bearer " + "r" * 24, 200),
+        ("BEARER " + "r" * 24, 200),
+        ("r" * 24, 401),
+        ("Basic " + "r" * 24, 401),
+        ("Bearer " + "r" * 23, 401),
+        ("Bearer  " + "r" * 24, 401),
+        ("Bearer", 401),
+    ],
+)
+async def test_the_key_is_a_bearer_token_whatever_the_scheme_case(header, status):
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/chat", json={"question": "Explain Linux"}, headers={"Authorization": header}
+        )
+        assert response.status_code == status

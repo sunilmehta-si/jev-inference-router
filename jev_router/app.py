@@ -71,9 +71,10 @@ def create_app(settings=None, decider=None, generator=None):
 
     def authenticate(request: Request):
         if settings.router_key:
-            expected = "Bearer " + settings.router_key
-            actual = request.headers.get("authorization", "")
-            if not secrets.compare_digest(actual.encode(), expected.encode()):
+            # The scheme is case-insensitive (RFC 9110), so `bearer KEY` is the same credential.
+            scheme, _, actual = request.headers.get("authorization", "").partition(" ")
+            matches = secrets.compare_digest(actual.encode(), settings.router_key.encode())
+            if scheme.lower() != "bearer" or not matches:
                 metrics.rejected.labels("auth").inc()
                 raise HTTPException(401, "Invalid router API key")
 

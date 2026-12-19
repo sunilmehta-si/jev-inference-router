@@ -97,6 +97,11 @@ class Budget(Guard):
         super().__init__(inner, metrics)
         self.usd, self.today = usd, today
         self.day, self.spent, self.dearest = today(), 0.0, 0.0
+        # Read at each scrape, so the gauge is 0 from midnight on, not from the first call after.
+        metrics.spent_today.set_function(self.spent_today)
+
+    def spent_today(self):
+        return self.spent if self.today() == self.day else 0.0
 
     async def decide(self, question, documents, reverse=False):
         if self.today() != self.day:
@@ -114,7 +119,6 @@ class Budget(Guard):
         finally:
             self.dearest = max(self.dearest, cost or 0.0)
             self.spent += self.dearest if cost is None else cost
-            self.metrics.spent_today.set(self.spent)
 
 
 def guarded(decider, metrics, settings):

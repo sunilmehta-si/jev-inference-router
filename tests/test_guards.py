@@ -160,3 +160,15 @@ async def test_a_call_that_may_be_billed_counts_and_one_that_was_turned_away_doe
     asked.cancel()
     await asyncio.gather(asked, return_exceptions=True)
     assert budget.spent == pytest.approx(once * 4), "its caller left, Jev may still charge"
+
+
+@pytest.mark.asyncio
+async def test_the_spend_shown_is_back_at_zero_at_midnight_without_a_call():
+    day = [date(2026, 12, 17)]
+    jev, metrics = Decider(decision(input_tokens=1_000_000)), Metrics()
+    budget = Budget(jev, metrics, usd=0.08, today=lambda: day[0])
+    await ask(budget)
+    assert "router_jev_spent_today_usd 0.042\n" in metrics.render().decode()
+    day[0] = date(2026, 12, 18)
+    assert "router_jev_spent_today_usd 0.0\n" in metrics.render().decode()
+    assert jev.calls == 1

@@ -189,3 +189,17 @@ async def test_an_invalid_question_names_the_field_the_caller_sent(content, max_
         )
     assert response.status_code == 400
     assert response.json()["error"]["message"] == message
+
+
+@pytest.mark.asyncio
+async def test_a_body_that_is_not_json_is_named_as_such():
+    app = create_app(LIVE, DemoDecider(), DemoGenerator())
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            content=b'{"model": "jev-router",',
+            headers=KEY | {"Content-Type": "application/json"},
+        )
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "The request body is not valid JSON"

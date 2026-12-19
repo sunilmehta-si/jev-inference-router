@@ -60,6 +60,9 @@ def create_app(settings=None, decider=None, generator=None):
         metrics.rejected.labels("invalid").inc()
         if request.url.path.startswith("/v1/"):
             first = exc.errors()[0]
+            if first["type"] == "json_invalid":
+                # Its location is a character position, not a field.
+                return openai_api.error(400, "The request body is not valid JSON")
             where = ".".join(str(part) for part in first["loc"] if part != "body")
             return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
         return await request_validation_exception_handler(request, exc)

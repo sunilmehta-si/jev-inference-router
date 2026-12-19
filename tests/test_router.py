@@ -213,3 +213,16 @@ async def test_the_key_is_a_bearer_token_whatever_the_scheme_case(header, status
             "/api/chat", json={"question": "Explain Linux"}, headers={"Authorization": header}
         )
         assert response.status_code == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions"])
+async def test_a_refused_key_names_the_scheme_the_router_wants(path):
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.post(path, json={}, headers={"Authorization": "Bearer wrong"})
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"

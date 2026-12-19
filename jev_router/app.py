@@ -76,7 +76,8 @@ def create_app(settings=None, decider=None, generator=None):
             matches = secrets.compare_digest(actual.encode(), settings.router_key.encode())
             if scheme.lower() != "bearer" or not matches:
                 metrics.rejected.labels("auth").inc()
-                raise HTTPException(401, "Invalid router API key")
+                # RFC 9110 asks a 401 to name the scheme it wants.
+                raise HTTPException(401, "Invalid router API key", {"WWW-Authenticate": "Bearer"})
 
     @app.get("/healthz")
     async def health():

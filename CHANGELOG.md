@@ -4,6 +4,19 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `bearer KEY` is accepted: the scheme is case-insensitive. A 401 now carries `WWW-Authenticate: Bearer`.
+- OpenAI clients: `max_tokens: null` takes the default, `content` may be a list of text parts, `n` above 1 is
+  refused instead of answered once, `/v1/models` has `created`, and an unknown path or method under `/v1` is an
+  OpenAI error. A question that is blank or too long names `messages.0.content`; a body that is not JSON says so.
+- A failed Jev call that Jev turned away (key, rate limit, no connection, rejected) is shown as free, as the
+  budget counts it, and not as unknown.
+- `router_jev_spent_today_usd` is 0 from midnight UTC on, not from the first call after it.
+- A model that fails mid-stream, which vLLM reports as an error event, is `upstream_error`, not `invalid_response`.
+- A whole (not streamed) answer may take as long as `REQUEST_TIMEOUT_SECONDS`; the gateway client cut it at 35 s.
+- `DECISION_TIMEOUT_SECONDS` must be less than `REQUEST_TIMEOUT_SECONDS`, or a slow Jev ends in a 504 and never in
+  the fallback.
+
 ## [0.3.0] - 2026-12-17
 
 The answer is streamed, OpenAI clients can use the router, and it keeps going when Jev is slow, down or over

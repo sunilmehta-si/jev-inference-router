@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+import time
 from contextlib import asynccontextmanager
 from importlib.resources import files
 
@@ -10,6 +11,7 @@ from fastapi.exception_handlers import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, accesslog, openai_api
 from .config import Settings
@@ -59,11 +61,15 @@ def create_app(settings=None, decider=None, generator=None):
         metrics.rejected.labels("invalid").inc()
         if request.url.path.startswith("/v1/"):
             first = exc.errors()[0]
+            if first["type"] == "json_invalid":
+                # Its location is a character position, not a field.
+                return openai_api.error(400, "The request body is not valid JSON")
             where = ".".join(str(part) for part in first["loc"] if part != "body")
             return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
         return await request_validation_exception_handler(request, exc)
 
-    @app.exception_handler(HTTPException)
+    # Starlette's own: an unknown path or method under /v1 is answered in OpenAI's shape too.
+    @app.exception_handler(StarletteHTTPException)
     async def refused(request, exc):
         if request.url.path.startswith("/v1/"):
             return openai_api.error(exc.status_code, exc.detail, exc.headers)
@@ -71,11 +77,13 @@ def create_app(settings=None, decider=None, generator=None):
 
     def authenticate(request: Request):
         if settings.router_key:
-            expected = "Bearer " + settings.router_key
-            actual = request.headers.get("authorization", "")
-            if not secrets.compare_digest(actual.encode(), expected.encode()):
+            # The scheme is case-insensitive (RFC 9110), so `bearer KEY` is the same credential.
+            scheme, _, actual = request.headers.get("authorization", "").partition(" ")
+            matches = secrets.compare_digest(actual.encode(), settings.router_key.encode())
+            if scheme.lower() != "bearer" or not matches:
                 metrics.rejected.labels("auth").inc()
-                raise HTTPException(401, "Invalid router API key")
+                # RFC 9110 asks a 401 to name the scheme it wants.
+                raise HTTPException(401, "Invalid router API key", {"WWW-Authenticate": "Bearer"})
 
     @app.get("/healthz")
     async def health():
@@ -165,9 +173,17 @@ def create_app(settings=None, decider=None, generator=None):
         body = json_lines(events(turn, pipeline, payload, settings.request_timeout))
         return TurnResponse(turn, body, "application/x-ndjson")
 
+    # OpenAI's model object requires `created`; the router's model exists since it started.
+    started = int(time.time())
+
     @app.get("/v1/models", dependencies=[Depends(authenticate)])
     async def models():
-        model = {"id": openai_api.MODEL, "object": "model", "owned_by": "jev-inference-router"}
+        model = {
+            "id": openai_api.MODEL,
+            "object": "model",
+            "created": started,
+            "owned_by": "jev-inference-router",
+        }
         return {"object": "list", "data": [model]}
 
     @app.post("/v1/chat/completions", dependencies=[Depends(authenticate)])

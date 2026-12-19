@@ -83,6 +83,9 @@ class Settings:
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0):
                 yield f"{VARIABLES[name]} must be a positive number of seconds"
+        if self.decision_timeout >= self.request_timeout:
+            # The whole answer would end first, in a 504, and never reach the fallback.
+            yield "DECISION_TIMEOUT_SECONDS must be less than REQUEST_TIMEOUT_SECONDS"
         for name in ("requests_per_minute", "max_active", "breaker_failures"):
             if getattr(self, name) < 1:
                 yield f"{VARIABLES[name]} must be at least 1"

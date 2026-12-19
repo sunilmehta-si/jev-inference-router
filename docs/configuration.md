@@ -32,7 +32,7 @@ other confidence limits would have done with the recorded decisions, and why tha
 | Variable | Default | Meaning |
 |---|---|---|
 | `ROUTER_FALLBACK` | `clarify` | Without a decision: `clarify` says that Jev is unavailable, `rules` routes by keywords |
-| `DECISION_TIMEOUT_SECONDS` | `8` | Longest wait for a decision, a retry included |
+| `DECISION_TIMEOUT_SECONDS` | `8` | Longest wait for a decision, a retry included; less than `REQUEST_TIMEOUT_SECONDS` |
 | `JEV_BREAKER_FAILURES` | `5` | After this many failures in a row Jev is not asked for a while |
 | `JEV_BREAKER_SECONDS` | `30` | How long; then one question tests whether it is back |
 | `JEV_DAILY_BUDGET_USD` | `0` | Stops paid decisions once the day's (UTC) have cost this much; `0` is no limit |

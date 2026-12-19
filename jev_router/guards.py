@@ -93,13 +93,15 @@ class Budget(Guard):
     reported no tokens, timed out, or was dropped when its caller left may be billed all the same.
     """
 
-    # Jev turned these away, or never saw them.
-    FREE = {"auth", "rate_limited", "unreachable", "rejected", "circuit_open"}
-
     def __init__(self, inner, metrics, usd, today=lambda: datetime.now(UTC).date()):
         super().__init__(inner, metrics)
         self.usd, self.today = usd, today
         self.day, self.spent, self.dearest = today(), 0.0, 0.0
+        # Read at each scrape, so the gauge is 0 from midnight on, not from the first call after.
+        metrics.spent_today.set_function(self.spent_today)
+
+    def spent_today(self):
+        return self.spent if self.today() == self.day else 0.0
 
     async def decide(self, question, documents, reverse=False):
         if self.today() != self.day:
@@ -112,12 +114,11 @@ class Budget(Guard):
             cost = cost_usd(decision.input_tokens)
             return decision
         except DecisionUnavailable as failure:
-            cost = 0.0 if failure.reason in self.FREE else None
+            cost = 0.0 if failure.reason in failure.UNBILLED else None
             raise
         finally:
             self.dearest = max(self.dearest, cost or 0.0)
             self.spent += self.dearest if cost is None else cost
-            self.metrics.spent_today.set(self.spent)
 
 
 def guarded(decider, metrics, settings):

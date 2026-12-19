@@ -9,16 +9,37 @@ from contextlib import aclosing
 from typing import Literal
 
 from fastapi.responses import JSONResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from .models import ChatRequest
 
 MODEL = "jev-router"
 
 
+class TextPart(BaseModel):
+    type: Literal["text"]
+    text: str
+
+
 class Message(BaseModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
-    content: str
+    # A string, or a list of parts as newer clients send it; only text parts can be routed.
+    content: str | list[TextPart]
+
+    @property
+    def text(self):
+        if isinstance(self.content, str):
+            return self.content
+        return "\n".join(part.text for part in self.content)
 
 
 class StreamOptions(BaseModel):
@@ -31,21 +52,38 @@ class CompletionRequest(BaseModel):
     model: Literal["jev-router"]
     messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(
-        default=192, validation_alias=AliasChoices("max_tokens", "max_completion_tokens")
+        default=ChatRequest.model_fields["max_tokens"].default,
+        validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
     stream: bool = False
     stream_options: StreamOptions | None = None
+    # One answer per question: asking for more and getting one would go unnoticed.
+    n: Literal[1] | None = None
+
+    @field_validator("max_tokens", mode="before")
+    @classmethod
+    def unset_when_null(cls, value):
+        """Clients send `"max_tokens": null` to set no limit of their own: the default applies."""
+        return cls.model_fields["max_tokens"].default if value is None else value
 
     @model_validator(mode="after")
     def one_question(self):
         if [m.role for m in self.messages] != ["user"]:
             raise ValueError("Send one user message: this router keeps no conversation")
-        self.question  # noqa: B018 - the limits of the question are checked here
+        try:
+            self.question  # noqa: B018 - the limits of the question are checked here
+        except ValidationError as invalid:
+            # The caller sent no `question`: name the field they did send.
+            first = invalid.errors()[0]
+            field = {"question": "messages.0.content"}.get(first["loc"][0], first["loc"][0])
+            raise PydanticCustomError(
+                "invalid_question", "{field}: {message}", {"field": field, "message": first["msg"]}
+            ) from None
         return self
 
     @property
     def question(self):
-        return ChatRequest(question=self.messages[0].content, max_tokens=self.max_tokens)
+        return ChatRequest(question=self.messages[0].text, max_tokens=self.max_tokens)
 
     @property
     def with_usage(self):

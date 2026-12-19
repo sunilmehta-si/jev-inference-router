@@ -127,10 +127,24 @@ async def test_a_streamed_answer_arrives_in_pieces_then_whole_with_its_tokens():
         (httpx.Response(200, text=sse(delta("Half an ans"))), "invalid_response"),
         (httpx.Response(200, text=sse("[DONE]")), "invalid_response"),
         (httpx.Response(200, text=sse(delta("a"), "{broken")), "invalid_response"),
-        (httpx.Response(200, text=sse({"error": {"message": "secret"}})), "invalid_response"),
+        # vLLM's error event, then its [DONE]: the model failed, whatever the code says.
+        (
+            httpx.Response(
+                200, text=sse(delta("a"), {"error": {"message": "secret", "code": 400}}, "[DONE]")
+            ),
+            "upstream_error",
+        ),
+        (httpx.Response(200, text=sse({"error": "secret"})), "upstream_error"),
     ],
 )
 async def test_a_stream_that_fails_or_stops_early_is_a_failure(response, reason):
     with pytest.raises(GenerationUnavailable) as failed:
         await collect(generator(lambda r: response).stream("Explain Linux", [], 64))
     assert failed.value.reason == reason and "secret" not in failed.value.message
+
+
+@pytest.mark.parametrize("seconds", [45.0, 120.0])
+def test_the_model_may_take_as_long_as_the_request_allows(seconds):
+    timeout = LocalGenerator(Settings(request_timeout=seconds)).client.timeout
+    assert (timeout.read, timeout.write, timeout.pool) == (seconds, seconds, seconds)
+    assert timeout.connect == 5.0

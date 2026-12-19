@@ -77,6 +77,11 @@ class DecisionUnavailable(Exception):
         "budget",
     )
 
+    # Jev turned these away or never saw them, so they cost nothing; any other may be billed.
+    UNBILLED = frozenset(
+        {"auth", "rate_limited", "unreachable", "rejected", "circuit_open", "budget"}
+    )
+
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason

@@ -129,7 +129,7 @@ class Slow(DemoDecider):
 @pytest.mark.asyncio
 async def test_deadline_cancels_work_and_releases_capacity():
     slow = Slow()
-    app = create_app(Settings(request_timeout=0.01), slow, DemoGenerator())
+    app = create_app(Settings(request_timeout=0.01, decision_timeout=0.005), slow, DemoGenerator())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -187,3 +187,42 @@ async def test_a_caller_without_the_key_learns_nothing_about_the_request_format(
         response = await client.post("/api/chat", json={"question": "", "unknown": 1})
         assert response.status_code == 401
         assert response.json() == {"detail": "Invalid router API key"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "header, status",
+    [
+        ("Bearer " + "r" * 24, 200),
+        ("bearer " + "r" * 24, 200),
+        ("BEARER " + "r" * 24, 200),
+        ("r" * 24, 401),
+        ("Basic " + "r" * 24, 401),
+        ("Bearer " + "r" * 23, 401),
+        ("Bearer  " + "r" * 24, 401),
+        ("Bearer", 401),
+    ],
+)
+async def test_the_key_is_a_bearer_token_whatever_the_scheme_case(header, status):
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/chat", json={"question": "Explain Linux"}, headers={"Authorization": header}
+        )
+        assert response.status_code == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/chat", "/v1/chat/completions"])
+async def test_a_refused_key_names_the_scheme_the_router_wants(path):
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.post(path, json={}, headers={"Authorization": "Bearer wrong"})
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"

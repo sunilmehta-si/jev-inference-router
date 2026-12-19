@@ -80,7 +80,7 @@ async def test_both_routes_give_the_same_answer_and_the_same_decision(question):
     ("items", "settings", "status", "outcome"),
     [
         (("Half", GenerationUnavailable("upstream_error")), {}, 503, "generation_unavailable"),
-        (("Half", 5.0), {"request_timeout": 0.1}, 504, "timeout"),
+        (("Half", 5.0), {"request_timeout": 0.1, "decision_timeout": 0.05}, 504, "timeout"),
     ],
 )
 async def test_a_failure_after_the_first_text_is_the_last_event(items, settings, status, outcome):

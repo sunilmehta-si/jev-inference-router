@@ -129,7 +129,7 @@ class Slow(DemoDecider):
 @pytest.mark.asyncio
 async def test_deadline_cancels_work_and_releases_capacity():
     slow = Slow()
-    app = create_app(Settings(request_timeout=0.01), slow, DemoGenerator())
+    app = create_app(Settings(request_timeout=0.01, decision_timeout=0.005), slow, DemoGenerator())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:

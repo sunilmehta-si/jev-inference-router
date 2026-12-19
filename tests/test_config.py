@@ -89,3 +89,15 @@ def test_the_documentation_has_every_setting_with_its_default():
         expected = default if field.default != "" else "none"
         assert documented.pop(VARIABLES[field.name]) == expected, field.name
     assert not documented, "settings that do not exist"
+
+
+@pytest.mark.parametrize(("decision", "whole"), [("45", "45"), ("60", "45"), ("10", "8")])
+def test_a_decision_may_not_take_as_long_as_the_whole_answer(env, decision, whole):
+    env(DECISION_TIMEOUT_SECONDS=decision, REQUEST_TIMEOUT_SECONDS=whole)
+    with pytest.raises(ConfigError, match="less than REQUEST_TIMEOUT_SECONDS"):
+        Settings.from_env()
+
+
+def test_a_decision_shorter_than_the_whole_answer_is_fine(env):
+    env(DECISION_TIMEOUT_SECONDS="44.5", REQUEST_TIMEOUT_SECONDS="45")
+    assert Settings.from_env().decision_timeout == 44.5

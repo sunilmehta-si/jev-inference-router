@@ -75,7 +75,10 @@ def system_prompt(documents):
 class LocalGenerator:
     def __init__(self, settings, client=None):
         self.settings = settings
-        self.client = client or httpx.AsyncClient(timeout=35, trust_env=False)
+        # The request's own deadline bounds the answer; a fixed one here would cut a whole
+        # (not streamed) answer short when REQUEST_TIMEOUT_SECONDS is raised for a slow model.
+        timeout = httpx.Timeout(settings.request_timeout, connect=5.0)
+        self.client = client or httpx.AsyncClient(timeout=timeout, trust_env=False)
 
     async def close(self):
         await self.client.aclose()

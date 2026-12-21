@@ -44,6 +44,9 @@ def failure(exc):
         if status in (429, 503):
             wait = exc.response.headers.get("retry-after", "")
             return GenerationUnavailable("overloaded", wait if wait.isdigit() else None)
+        # A proxy in front of the model gave up waiting for it: the model is slow, not misnamed.
+        if status in (408, 504):
+            return GenerationUnavailable("timeout")
         return GenerationUnavailable("upstream_error" if status >= 500 else "rejected")
     if isinstance(exc, httpx.TimeoutException):
         return GenerationUnavailable("timeout")

@@ -36,6 +36,8 @@ def stalled(request):
         (lambda r: httpx.Response(503), "overloaded"),
         (lambda r: httpx.Response(404, text="secret model path"), "rejected"),
         (lambda r: httpx.Response(500), "upstream_error"),
+        (lambda r: httpx.Response(408), "timeout"),
+        (lambda r: httpx.Response(504, text="<html>secret gateway</html>"), "timeout"),
         (lambda r: httpx.Response(200, text="<html>secret</html>"), "invalid_response"),
         (lambda r: httpx.Response(200, json={"choices": []}), "invalid_response"),
         (lambda r: completion(text="  "), "invalid_response"),

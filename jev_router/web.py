@@ -9,6 +9,8 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 
+from . import openai_api
+
 CONTENT_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
     "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
@@ -49,7 +51,12 @@ class BodyLimit:
     async def refuse(self, status, detail, scope, receive, send):
         self.rejected.labels("body").inc()
         # The rest of the body is never read, so the connection cannot carry another request.
-        answer = JSONResponse({"detail": detail}, status, headers={"Connection": "close"})
+        close = {"Connection": "close"}
+        if scope["path"].startswith("/v1/"):
+            # An OpenAI client reads the reason from `error`, as for every other refusal there.
+            answer = openai_api.error(status, detail, close)
+        else:
+            answer = JSONResponse({"detail": detail}, status, headers=close)
         await answer(scope, receive, send)
 
     async def __call__(self, scope, receive, send):

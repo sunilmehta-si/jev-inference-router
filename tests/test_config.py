@@ -101,3 +101,14 @@ def test_a_decision_may_not_take_as_long_as_the_whole_answer(env, decision, whol
 def test_a_decision_shorter_than_the_whole_answer_is_fine(env):
     env(DECISION_TIMEOUT_SECONDS="44.5", REQUEST_TIMEOUT_SECONDS="45")
     assert Settings.from_env().decision_timeout == 44.5
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://gateway:8000/v1?api-version=1", "http://gateway:8000/v1?", "http://gateway/v1#x"],
+)
+def test_a_gateway_address_with_a_query_or_a_fragment_is_refused(env, url):
+    """/chat/completions and /models are added at its end, where they would not be a path."""
+    env(LLM_BASE_URL=url)
+    with pytest.raises(ConfigError, match="LLM_BASE_URL must not have a query or a fragment"):
+        Settings.from_env()

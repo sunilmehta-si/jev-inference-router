@@ -20,12 +20,15 @@ def private_files():
     return [n for n in names if (n.startswith(".env") and n != ".env.example") or n == KEY_FILE]
 
 
+def ignored(path):
+    return subprocess.run(["git", "check-ignore", "-q", path], capture_output=True).returncode == 0
+
+
 def configured_keys():
-    """The keys in the local .env, which must also be a file that Git ignores."""
+    """The keys in the local .env."""
     env = Path(".env")
     if not env.exists():
         return []
-    subprocess.run(["git", "check-ignore", "-q", ".env"], check=True)
     # Read as the router reads it, so `export`, quotes and a comment after the value are no part
     # of the key.
     values = dotenv_values(env)
@@ -49,6 +52,8 @@ def blobs():
 def problem():
     if private_files():
         return "private configuration is tracked"
+    if Path(".env").exists() and not ignored(".env"):
+        return ".env is not ignored by Git, so it could be committed"
     keys = configured_keys()
     for data in blobs():
         if any(key in data for key in keys):

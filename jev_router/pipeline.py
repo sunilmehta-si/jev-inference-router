@@ -31,7 +31,8 @@ CLARIFICATIONS = {
 
 
 def configuration_answer(question, settings):
-    text = question.lower().rstrip("?. ")
+    # Spaces and line breaks between the words do not make it another question, or a paid one.
+    text = " ".join(question.lower().split()).rstrip("?. ")
     if text in {
         "what is the router output token limit",
         "what is this router's output token limit",

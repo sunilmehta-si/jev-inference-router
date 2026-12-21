@@ -91,19 +91,25 @@ async def run(args):
                     "input_tokens": d.input_tokens,
                 }
                 tokens += d.input_tokens or 0
-                if args.reverse_options:
-                    other = await decider.decide(question, docs, reverse=True)
-                    reverse_tokens += other.input_tokens or 0
-                    disagrees = d.selected_route != other.selected_route
-                    disagreements += int(disagrees)
-                    row["reversed_selected_route"] = other.selected_route
-                    row["option_order_disagreement"] = disagrees
             except DecisionUnavailable:
                 row |= {
                     "route": None,
                     "error": "decision_unavailable",
                     "duration_ms": round((time.perf_counter() - start) * 1000, 2),
                 }
+            if args.reverse_options and row["route"] is not None:
+                # A second call that fails leaves the first one's decision standing; the case
+                # only has no option-order check.
+                try:
+                    other = await decider.decide(question, docs, reverse=True)
+                except DecisionUnavailable:
+                    row["reversed_error"] = "decision_unavailable"
+                else:
+                    reverse_tokens += other.input_tokens or 0
+                    disagrees = d.selected_route != other.selected_route
+                    disagreements += int(disagrees)
+                    row["reversed_selected_route"] = other.selected_route
+                    row["option_order_disagreement"] = disagrees
             rows.append(row)
             if generator:
                 started = time.perf_counter()

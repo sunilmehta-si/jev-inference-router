@@ -7,6 +7,30 @@ from .decision import DecisionUnavailable
 from .generation import GenerationUnavailable
 from .inputs import fingerprint
 
+# Prometheus's default buckets end at 10 s, and an answer may take REQUEST_TIMEOUT_SECONDS (45 by
+# default): everything slower would share +Inf and no quantile above 10 s could be told apart.
+SECONDS = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1,
+    2.5,
+    5,
+    7.5,
+    10,
+    15,
+    20,
+    30,
+    45,
+    60,
+    90,
+    120,
+)
+
 
 class Metrics:
     def __init__(self):
@@ -82,8 +106,8 @@ class Metrics:
     def counter(self, name, text, labels=()):
         return Counter(name, text, labels, registry=self.registry)
 
-    def histogram(self, name, text, **options):
-        return Histogram(name, text, registry=self.registry, **options)
+    def histogram(self, name, text):
+        return Histogram(name, text, registry=self.registry, buckets=SECONDS)
 
     def render(self):
         return generate_latest(self.registry)

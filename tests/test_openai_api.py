@@ -225,3 +225,21 @@ async def test_the_model_list_has_every_field_of_openais_model_object():
     assert set(model) == {"id", "object", "created", "owned_by"}
     assert (model["id"], model["object"]) == ("jev-router", "model")
     assert isinstance(model["created"], int) and model["created"] > 1_700_000_000
+
+
+@pytest.mark.asyncio
+async def test_a_body_too_large_is_refused_in_the_openai_error_shape():
+    app = create_app(LIVE, DemoDecider(), DemoGenerator())
+    transport = httpx.ASGITransport(app)
+    big = {"model": "jev-router", "messages": [{"role": "user", "content": "x" * 20000}]}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/v1/chat/completions", json=big, headers=KEY)
+        plain = await client.post("/api/chat", json={"question": "x" * 20000}, headers=KEY)
+    assert response.status_code == 413
+    assert response.json()["error"] == {
+        "message": "Request body exceeds 16 KiB",
+        "type": "invalid_request_error",
+        "param": None,
+        "code": None,
+    }
+    assert plain.json() == {"detail": "Request body exceeds 16 KiB"}

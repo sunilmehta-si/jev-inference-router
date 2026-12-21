@@ -89,6 +89,50 @@ async def test_a_repeated_question_is_decided_once_and_costs_nothing_the_second_
 
 
 @pytest.mark.asyncio
+async def test_a_question_asked_again_while_jev_decides_it_waits_for_the_same_call():
+    release = asyncio.Event()
+
+    class Slow(Decider):
+        async def decide(self, *args):
+            self.calls += 1
+            await release.wait()
+            return decision(input_tokens=400)
+
+    jev, metrics = Slow(None), Metrics()
+    cache = Cache(jev, metrics)
+    asked = [asyncio.create_task(cache.decide("Explain Linux", [])) for _ in range(3)]
+    await asyncio.sleep(0)
+    release.set()
+    first, *others = await asyncio.gather(*asked)
+    assert jev.calls == 1, "three callers, one paid call"
+    assert (first.cached, first.input_tokens) == (False, 400)
+    assert [(o.cached, o.input_tokens) for o in others] == [(True, 0)] * 2
+    assert 'router_decision_cache_total{result="hit"} 2.0' in metrics.render().decode()
+
+
+@pytest.mark.asyncio
+async def test_a_call_whose_caller_left_is_still_remembered():
+    release = asyncio.Event()
+
+    class Slow(Decider):
+        async def decide(self, *args):
+            self.calls += 1
+            await release.wait()
+            return decision()
+
+    jev = Slow(None)
+    cache = Cache(jev, Metrics())
+    left = asyncio.create_task(cache.decide("Explain Linux", []))
+    await asyncio.sleep(0)
+    left.cancel()
+    await asyncio.gather(left, return_exceptions=True)
+    release.set()
+    await asyncio.sleep(0)
+    assert (await cache.decide("Explain Linux", [])).cached is True
+    assert jev.calls == 1
+
+
+@pytest.mark.asyncio
 async def test_the_cache_forgets_the_question_not_asked_for_longest():
     jev = Decider(decision())
     cache = Cache(jev, Metrics(), entries=2)

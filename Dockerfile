@@ -9,6 +9,7 @@ USER 10001
 ENV ROUTER_MODE=demo TYPESAFE_LOG_LEVEL=off ROUTER_HOST=0.0.0.0
 EXPOSE 8100
 # Python, since the slim image has no curl. A container that is up and not yet ready is not unhealthy.
+# It asks the port the router listens on, which ROUTER_PORT may move.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=2)"]
+  CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('ROUTER_PORT', '').strip() or 8100}/healthz\", timeout=2)"]
 CMD ["python", "-m", "jev_router"]

@@ -3,8 +3,10 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from jev_router import __version__
-from jev_router.config import VARIABLES, Settings
+from jev_router.config import VARIABLES, ConfigError, Settings
 
 MANIFEST = (Path(__file__).resolve().parents[1] / "deploy/kubernetes/router.yaml").read_text()
 
@@ -34,3 +36,12 @@ def test_the_manifest_runs_this_version():
     assert re.findall(r"image: (\S+)", MANIFEST) == [
         f"ghcr.io/sunilmehta-si/jev-inference-router:{__version__}"
     ]
+
+
+def test_no_service_in_the_namespace_can_set_the_routers_variables(monkeypatch):
+    """A Service named router gives every pod ROUTER_PORT=tcp://IP:PORT, which is no port."""
+    monkeypatch.setattr("jev_router.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("ROUTER_PORT", "tcp://10.96.0.5:80")
+    with pytest.raises(ConfigError, match="ROUTER_PORT"):
+        Settings.from_env()
+    assert re.search(r"^      enableServiceLinks: false$", MANIFEST, re.M)

@@ -100,6 +100,17 @@ async def test_the_fixed_answers_follow_the_settings():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "question",
+    ["What is  the router mode?", "What is the\nrouter mode", "what\tis the router mode"],
+)
+async def test_the_fixed_answers_do_not_depend_on_the_spacing(question):
+    fixed = pipeline(decision())
+    assert "demo mode" in ((await fixed.plan(question)).text or "")
+    assert fixed.decider.calls == 0, "a question with a fixed answer is not paid for"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", DecisionUnavailable.REASONS)
 async def test_the_cost_of_a_failed_call_agrees_with_the_budget(reason):
     """The answer and the budget count the same failure the same way: free, or unknown."""

@@ -59,7 +59,7 @@ The SDK retries once, and not at all when Jev asks for a longer wait than the de
 | `router_jev_circuit_open` | 1 while Jev is not asked because its last calls failed |
 | `router_jev_input_tokens_total` | Tokens that Jev bills |
 | `router_jev_spent_today_usd` | Today's estimated cost, while a budget is set |
-| `router_decision_cache_total` | Decisions remembered (`hit`) or not (`miss`) |
+| `router_decision_cache_total` | Decisions remembered or shared with a call already deciding the same question (`hit`), or not (`miss`) |
 | `router_rules_agreement_total` | How often the free keyword rules would have chosen the same route |
 | `router_generation_failures_total` | Questions the local model left open, by `reason` |
 | `router_llm_tokens_total` | Tokens the local model reported, by `kind` |

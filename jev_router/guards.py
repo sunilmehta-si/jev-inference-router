@@ -1,5 +1,6 @@
 """What stands between a question and a paid Jev call. Each guard is a decider around another."""
 
+import asyncio
 import hashlib
 import time
 from collections import OrderedDict
@@ -62,12 +63,17 @@ class Cache(Guard):
     """Remembers the decision for a question, so asking it again costs nothing.
 
     Only a hash of the question is kept, so the process still holds no questions. The documents
-    need no key of their own: they ship with the application and follow from the question."""
+    need no key of their own: they ship with the application and follow from the question.
+
+    A question asked again while Jev is still deciding it waits for that one call instead of
+    paying for a second. The call goes on if its callers leave, since it may be billed anyway,
+    and what it decides is remembered."""
 
     def __init__(self, inner, metrics, entries=500, seconds=600.0, clock=time.monotonic):
         super().__init__(inner, metrics)
         self.entries, self.seconds, self.clock = entries, seconds, clock
         self.kept = OrderedDict()
+        self.deciding = {}
 
     async def decide(self, question, documents, reverse=False):
         key = hashlib.sha256(f"{reverse}:{question}".encode()).digest()
@@ -76,13 +82,26 @@ class Cache(Guard):
             self.kept.move_to_end(key)
             self.metrics.cache.labels("hit").inc()
             return decision.model_copy(update={"cached": True, "input_tokens": 0, "duration_ms": 0})
-        self.metrics.cache.labels("miss").inc()
-        decision = await self.inner.decide(question, documents, reverse)
-        self.kept[key] = decision, self.clock() + self.seconds
+        call = self.deciding.get(key)
+        if call is None:
+            self.metrics.cache.labels("miss").inc()
+            call = asyncio.ensure_future(self.inner.decide(question, documents, reverse))
+            self.deciding[key] = call
+            call.add_done_callback(lambda done: self.decided(key, done))
+            return await asyncio.shield(call)
+        self.metrics.cache.labels("hit").inc()
+        decision = await asyncio.shield(call)
+        return decision.model_copy(update={"cached": True, "input_tokens": 0})
+
+    def decided(self, key, call):
+        del self.deciding[key]
+        # Reading the exception also marks it as seen when no caller is left to raise it to.
+        if call.cancelled() or call.exception():
+            return
+        self.kept[key] = call.result(), self.clock() + self.seconds
         self.kept.move_to_end(key)
         while len(self.kept) > self.entries:
             self.kept.popitem(last=False)
-        return decision
 
 
 class Budget(Guard):

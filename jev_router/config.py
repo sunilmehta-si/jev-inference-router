@@ -96,6 +96,9 @@ class Settings:
         url = urlsplit(self.llm_url)
         if url.scheme not in {"http", "https"} or not url.hostname:
             yield "LLM_BASE_URL must be an http:// or https:// address"
+        elif "?" in self.llm_url or "#" in self.llm_url:
+            # The paths are added at the end, so they would land in the query or the fragment.
+            yield "LLM_BASE_URL must not have a query or a fragment"
 
     @classmethod
     def from_env(cls):

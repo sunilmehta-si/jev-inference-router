@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 CREDENTIAL = re.compile(rb"(?:sk-ollm-|ts_live_)[A-Za-z0-9_-]{24,}")
 KEY_FILE = "typesafe.txt"
 
@@ -24,13 +26,10 @@ def configured_keys():
     if not env.exists():
         return []
     subprocess.run(["git", "check-ignore", "-q", ".env"], check=True)
-    keys = []
-    for line in env.read_text().splitlines():
-        name, _, value = line.partition("=")
-        value = value.strip().strip("\"'")
-        if name.strip().endswith("KEY") and len(value) >= 16:
-            keys.append(value.encode())
-    return keys
+    # Read as the router reads it, so `export`, quotes and a comment after the value are no part
+    # of the key.
+    values = dotenv_values(env)
+    return [v.encode() for n, v in values.items() if n.endswith("KEY") and len(v or "") >= 16]
 
 
 def blobs():

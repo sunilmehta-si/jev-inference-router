@@ -57,3 +57,19 @@ def test_a_credential_by_its_prefix_and_a_tracked_private_file_are_found(repo):
     assert "possible credential" in check(path)[1]
     git("add", "--force", ".env")
     assert "private configuration is tracked" in check(path)[1]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"ROUTER_API_KEY={KEY} # the router's own",
+        f"export ROUTER_API_KEY={KEY}",
+        f"ROUTER_API_KEY = '{KEY}'",
+    ],
+)
+def test_a_key_is_read_from_env_as_the_router_reads_it(repo, line):
+    """With the comment or the `export` taken for part of the key, a committed key was missed."""
+    path, _, commit = repo
+    (path / ".env").write_text(line + "\n")
+    commit(app_py=f"key = '{KEY}'\n")
+    assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")

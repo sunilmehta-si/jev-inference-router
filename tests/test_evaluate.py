@@ -1,9 +1,15 @@
+import argparse
 import json
 import os
 import subprocess
 import sys
 from collections import Counter
 
+import pytest
+
+from jev_router.config import Settings
+from jev_router.decision import DecisionUnavailable, DemoDecider
+from scripts import evaluate
 from scripts.evaluate import ROOT, percentile, summarize
 
 
@@ -47,3 +53,31 @@ def test_the_offline_evaluation_runs_from_any_directory(tmp_path):
     assert all("relevance" in row for row in result["results"])
     recorded = json.loads((ROOT / "evaluations/demo-results.json").read_text())
     assert result["jev_or_demo"]["correct"] == recorded["jev_or_demo"]["correct"]
+
+
+class ReversedFails(DemoDecider):
+    """Decides every question, and fails each with the options in reverse order."""
+
+    def __init__(self, settings):
+        pass
+
+    async def decide(self, question, documents, reverse=False):
+        if reverse:
+            raise DecisionUnavailable("timeout")
+        return await super().decide(question, documents)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reversed_call_keeps_the_decision_of_the_first(tmp_path, monkeypatch):
+    """It replaced the first call's route with None, so the case counted as a failed one."""
+    monkeypatch.setattr(evaluate, "JevDecider", ReversedFails)
+    monkeypatch.setattr(evaluate.Settings, "from_env", classmethod(lambda cls: Settings()))
+    report = tmp_path / "report.json"
+    options = argparse.Namespace(
+        mode="live", include_qwen=False, reverse_options=True, output=report
+    )
+    assert await evaluate.run(options) == 0
+    result = json.loads(report.read_text())
+    assert result["jev_or_demo"]["successful_requests"] == 24
+    assert result["option_order_checks"] == 0
+    assert all(row["reversed_error"] == "decision_unavailable" for row in result["results"])

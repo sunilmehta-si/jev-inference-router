@@ -16,6 +16,17 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - A whole (not streamed) answer may take as long as `REQUEST_TIMEOUT_SECONDS`; the gateway client cut it at 35 s.
 - `DECISION_TIMEOUT_SECONDS` must be less than `REQUEST_TIMEOUT_SECONDS`, or a slow Jev ends in a 504 and never in
   the fallback.
+- The same question asked twice at once is paid for once: the second waits for the first call to Jev.
+- A gateway's 408 or 504 is `timeout`, not `rejected` or `upstream_error`.
+- `LLM_BASE_URL` with a query or a fragment is refused; the paths were added after it.
+- A fixed answer no longer depends on the spacing of the question, so `What is  the router mode?` is not paid for.
+- A body too large or too slow under `/v1` is refused in OpenAI's error shape.
+- The latency histograms reach 120 s; Prometheus's default buckets ended at 10 s.
+- The image's health check asks the port `ROUTER_PORT` sets, not always 8100.
+- The Kubernetes pod starts beside a Service named `router`, whose variables set `ROUTER_PORT=tcp://...`.
+- `scripts/check_secrets.py` reads `.env` as the router does, so a comment after a key no longer hides it, and
+  names an `.env` that Git does not ignore instead of ending in a traceback.
+- `scripts/evaluate.py --reverse-options`: a failed second call keeps the first call's decision.
 
 ## [0.3.0] - 2026-12-17
 

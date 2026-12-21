@@ -17,6 +17,9 @@ kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120
 docker build -t "$image" .
 kind load docker-image --name "$KIND_CLUSTER" "$image"
 k create secret generic jev-router --from-literal=ROUTER_API_KEY=made-up-for-this-cluster
+# A Service named router would put ROUTER_PORT=tcp://... in every pod's environment, unless the
+# manifest turns those variables off.
+k create service clusterip router --tcp=80:80
 k apply -f deploy/kubernetes/router.yaml
 for pod in client stranger; do
   k run "$pod" --image="$image" --labels="jev-router-client=$([ $pod = client ] && echo true || echo no)" \
@@ -24,7 +27,7 @@ for pod in client stranger; do
 done
 k wait --for=condition=Ready pod/client pod/stranger --timeout=60s
 k rollout status deployment/jev-router --timeout=90s
-ok "the pod starts under its security context and is ready"
+ok "the pod starts under its security context and is ready, beside a Service named router"
 
 for pod in client stranger; do k exec -i "$pod" -- sh -c 'cat > /tmp/ask.py' < e2e/ask.py; done
 # The policy's agent learns of a new pod a moment after it starts; refusing it until then is right.

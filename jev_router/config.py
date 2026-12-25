@@ -76,6 +76,13 @@ class Settings:
             yield "ROUTER_FALLBACK must be clarify or rules"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):
             yield "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
+        elif self.mode == "live" and not (
+            self.typesafe_key.isascii()
+            and self.typesafe_key.isprintable()
+            and " " not in self.typesafe_key
+        ):
+            # The SDK refuses such a key when the router starts: a placeholder left in .env.
+            yield "TYPESAFE_API_KEY must be printable ASCII without spaces"
         for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):
             if not 0 <= getattr(self, name) <= top:
                 yield f"{VARIABLES[name]} must be between 0 and {top}"

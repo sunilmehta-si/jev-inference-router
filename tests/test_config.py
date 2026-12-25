@@ -3,6 +3,7 @@ from dataclasses import fields
 from pathlib import Path
 
 import pytest
+from typesafe_sdk import AsyncTypeSafeClient, TypeSafeError
 
 from jev_router import config
 from jev_router.config import VARIABLES, ConfigError, Settings
@@ -130,3 +131,18 @@ def test_a_gateway_address_with_a_broken_host_or_port_is_named_like_any_other_mi
 def test_a_gateway_address_with_a_port_or_without_one_is_fine(env, url):
     env(LLM_BASE_URL=url)
     assert Settings.from_env().llm_url == url
+
+
+@pytest.mark.parametrize(
+    "key", ["your key here", "ts_live_ключ" + "x" * 20, "ts_live\tx" + "x" * 20]
+)
+def test_a_typesafe_key_that_the_sdk_refuses_is_a_configuration_mistake(env, key):
+    """`check` called it valid, and the router then ended in the SDK's traceback at its start."""
+    env(ROUTER_MODE="live", TYPESAFE_API_KEY=key, ROUTER_API_KEY="r" * 24)
+    with pytest.raises(ConfigError, match="TYPESAFE_API_KEY must be") as error:
+        Settings.from_env()
+    assert key not in str(error.value)
+    with pytest.raises(TypeSafeError):
+        AsyncTypeSafeClient(api_key=key)  # the SDK's own rule, and no stricter one
+    env(ROUTER_MODE="demo")
+    assert Settings.from_env().typesafe_key == key, "demo mode never sends it"

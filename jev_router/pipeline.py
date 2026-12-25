@@ -5,7 +5,7 @@ import time
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
-from .decision import DecisionUnavailable, rule_route
+from .decision import DecisionUnavailable, plain, rule_route
 from .generation import Generation, GenerationUnavailable
 from .models import MAX_OUTPUT_TOKENS
 from .policy import Policy
@@ -31,8 +31,9 @@ CLARIFICATIONS = {
 
 
 def configuration_answer(question, settings):
-    # Spaces and line breaks between the words do not make it another question, or a paid one.
-    text = " ".join(question.lower().split()).rstrip("?. ")
+    # Spaces and line breaks between the words do not make it another question, or a paid one;
+    # neither does the apostrophe a phone types.
+    text = plain(question).rstrip("?. ")
     if text in {
         "what is the router output token limit",
         "what is this router's output token limit",

@@ -147,9 +147,19 @@ class JevDecider:
             raise DecisionUnavailable(failure_reason(exc)) from exc
 
 
+# What a phone or a word processor writes for the ' in "router's".
+APOSTROPHES = str.maketrans(dict.fromkeys("\u2019\u2018\u02bc", "'"))
+
+
+def plain(question):
+    """The question as the keyword rules and the fixed answers compare it: in lower case, with
+    its words one space apart, and with the apostrophe of a keyboard."""
+    return " ".join(question.lower().translate(APOSTROPHES).split())
+
+
 def rule_route(question):
     # The keywords are pairs of words: a line break or two spaces between them is the same pair.
-    text = " ".join(question.lower().split())
+    text = plain(question)
     if any(
         w in text
         for w in (

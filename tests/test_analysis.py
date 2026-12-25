@@ -36,15 +36,23 @@ def test_the_paired_comparison_counts_only_the_cases_that_differ():
     assert paired(["y"], ["z"], ["x"]) == (0, 0, 1.0)
 
 
-def test_a_limit_trades_wrong_answers_for_needless_clarifications():
-    def row(expected, selected, confidence, needs_context=0.1):
-        return {
-            "expected": expected,
-            "selected_route": selected,
-            "confidence": confidence,
-            "needs_context": needs_context,
-        }
+def row(expected, selected, confidence, needs_context=0.1):
+    return {
+        "expected": expected,
+        "selected_route": selected,
+        "confidence": confidence,
+        "needs_context": needs_context,
+    }
 
+
+def test_a_question_answered_by_the_wrong_route_is_not_also_counted_as_clarified():
+    """It was in both columns: answered by the wrong route, and clarified although answerable."""
+    rows = [row("retrieve", "local_llm", 0.9), row("local_llm", "local_llm", 0.9)]
+    assert at_limit(rows, 0.65) == (2, 1, 0), "both were answered, one of them wrongly"
+    assert at_limit(rows, 0.95) == (0, 0, 2), "both were clarified"
+
+
+def test_a_limit_trades_wrong_answers_for_needless_clarifications():
     rows = [
         row("local_llm", "local_llm", 0.9),
         row("retrieve", "retrieve", 0.6),
@@ -53,7 +61,7 @@ def test_a_limit_trades_wrong_answers_for_needless_clarifications():
         row("clarify", "clarify", 0.9),
         row("local_llm", "local_llm", 0.9, needs_context=0.7),
     ]
-    assert at_limit(rows, 0) == (4, 2, 2)
+    assert at_limit(rows, 0) == (4, 2, 1)
     assert at_limit(rows, 0.55) == (2, 0, 2)
     assert at_limit(rows, 0.95) == (0, 0, 4)
 

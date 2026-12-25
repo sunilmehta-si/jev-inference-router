@@ -15,7 +15,6 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError
@@ -60,11 +59,15 @@ class CompletionRequest(BaseModel):
     # One answer per question: asking for more and getting one would go unnoticed.
     n: Literal[1] | None = None
 
-    @field_validator("max_tokens", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def unset_when_null(cls, value):
-        """Clients send `"max_tokens": null` to set no limit of their own: the default applies."""
-        return cls.model_fields["max_tokens"].default if value is None else value
+    def unset_when_null(cls, body):
+        """Clients send `"max_tokens": null` to set no limit of their own, and `"stream": null`
+        for no stream: in OpenAI's API a null parameter is one that was not sent. So the default
+        applies, and a null `max_tokens` does not hide a `max_completion_tokens` beside it."""
+        if isinstance(body, dict):
+            return {name: value for name, value in body.items() if value is not None}
+        return body
 
     @model_validator(mode="after")
     def one_question(self):

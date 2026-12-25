@@ -79,3 +79,14 @@ def test_an_env_file_that_git_does_not_ignore_is_a_finding_not_a_crash(repo):
     path = repo[0]
     (path / ".gitignore").write_text("")
     assert check(path) == (1, "FAIL: .env is not ignored by Git, so it could be committed\n")
+
+
+def test_the_whole_repository_is_checked_wherever_the_check_is_run(repo):
+    """Run in a subdirectory it found no .env there and listed only that directory's files, so it
+    passed a repository with a committed key, and one with a tracked .env."""
+    path, git, commit = repo
+    (path / "docs").mkdir()
+    commit(app_py=f"key = '{KEY}'\n")
+    assert check(path / "docs") == (1, "FAIL: a configured secret occurs in Git content\n")
+    git("add", "--force", ".env")
+    assert check(path / "docs") == (1, "FAIL: private configuration is tracked\n")

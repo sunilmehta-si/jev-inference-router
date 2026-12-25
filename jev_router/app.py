@@ -59,10 +59,18 @@ def create_app(settings=None, decider=None, generator=None):
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        first = exc.errors()[0]
+        not_json = first["type"] == "json_invalid"
+        if not_json:
+            # FastAPI reads the body as JSON before it asks for the key, so only this mistake
+            # arrives here from a caller without one. Every route that takes a body wants the key.
+            try:
+                authenticate(request)
+            except HTTPException as denied:
+                return await refused(request, denied)
         metrics.rejected.labels("invalid").inc()
         if request.url.path.startswith("/v1/"):
-            first = exc.errors()[0]
-            if first["type"] == "json_invalid":
+            if not_json:
                 # Its location is a character position, not a field.
                 return openai_api.error(400, "The request body is not valid JSON")
             where = ".".join(str(part) for part in first["loc"] if part != "body")

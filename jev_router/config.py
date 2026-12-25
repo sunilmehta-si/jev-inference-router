@@ -116,8 +116,6 @@ class Settings:
     @classmethod
     def from_env(cls):
         load_dotenv()
-        # Prevent SDK debug logging of user inputs and responses.
-        os.environ["TYPESAFE_LOG_LEVEL"] = "off"
         values, problems = {}, []
         for name, variable in VARIABLES.items():
             text = os.getenv(variable, "").strip()

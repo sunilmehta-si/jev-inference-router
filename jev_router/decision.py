@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 
 from pydantic import ValidationError
@@ -18,6 +19,11 @@ from typesafe_sdk import (
 )
 
 from .models import Decision
+
+# The SDK logs each request and response whole at DEBUG, the question included, and without a
+# level of its own it follows the root logger. It reads TYPESAFE_LOG_LEVEL once, when it is
+# imported, which is before any .env file is read: so its logger is turned off here instead.
+logging.getLogger("typesafe_sdk").setLevel(logging.CRITICAL + 1)
 
 OPTIONS = {
     "local_llm": "A self-contained general explanation, writing or coding question.",

@@ -148,7 +148,8 @@ class JevDecider:
 
 
 def rule_route(question):
-    text = question.lower()
+    # The keywords are pairs of words: a line break or two spaces between them is the same pair.
+    text = " ".join(question.lower().split())
     if any(
         w in text
         for w in (

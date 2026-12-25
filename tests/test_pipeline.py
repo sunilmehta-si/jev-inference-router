@@ -111,6 +111,23 @@ async def test_the_fixed_answers_do_not_depend_on_the_spacing(question):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "route"),
+    [
+        ("How do I set up this\nrouter?", "retrieve"),
+        ("What does the router  API accept?", "retrieve"),
+        ("Fix  the deployment", "clarify"),
+        ("Please help\tme with it", "clarify"),
+    ],
+)
+async def test_the_keyword_rules_do_not_depend_on_the_spacing(question, route):
+    """A line break inside "this router" sent a question about the project to the model alone."""
+    rules = pipeline(DecisionUnavailable("timeout"), fallback="rules")
+    assert (await rules.plan(question)).route == route
+    assert (await rules.plan(" ".join(question.split()))).route == route
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", DecisionUnavailable.REASONS)
 async def test_the_cost_of_a_failed_call_agrees_with_the_budget(reason):
     """The answer and the budget count the same failure the same way: free, or unknown."""

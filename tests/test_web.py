@@ -77,6 +77,30 @@ async def test_every_refusal_is_counted_by_reason():
     }
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        # Half of a surrogate pair, which JSON can spell and UTF-8 cannot carry.
+        (b'{"question": "Explain \\ud83d Linux"}', "question"),
+        (b'{"question": "Explain Linux", "max_tokens": NaN}', "max_tokens"),
+        (b'{"question": Infinity}', "question"),
+    ],
+)
+async def test_a_refusal_does_not_fail_on_the_value_it_would_repeat(body, field):
+    """FastAPI's 422 repeats what was sent; these cannot be sent back, and the answer was a 500
+    whose traceback had the question in it."""
+    async with client() as c:
+        answer = await c.post(
+            "/api/chat", content=body, headers={"Content-Type": "application/json"}
+        )
+        assert answer.status_code == 422
+        (error,) = answer.json()["detail"]
+        assert error["loc"] == ["body", field] and error["msg"]
+        blank = (await c.post("/api/chat", json={"question": ""})).json()["detail"][0]
+        assert blank["input"] == "", "a value that can be repeated still is"
+
+
 async def post(app, messages, headers=()):
     """Sends a POST one ASGI message at a time. Returns (status, body, messages not read)."""
     sent = []

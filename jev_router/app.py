@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from importlib.resources import files
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import (
     http_exception_handler,
     request_validation_exception_handler,
@@ -66,7 +67,13 @@ def create_app(settings=None, decider=None, generator=None):
                 return openai_api.error(400, "The request body is not valid JSON")
             where = ".".join(str(part) for part in first["loc"] if part != "body")
             return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
-        return await request_validation_exception_handler(request, exc)
+        try:
+            return await request_validation_exception_handler(request, exc)
+        except ValueError:
+            # The answer repeats what was sent, and half a surrogate pair or NaN cannot be
+            # written as JSON: the same errors then, without the value.
+            errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+            return JSONResponse({"detail": jsonable_encoder(errors)}, 422)
 
     # Starlette's own: an unknown path or method under /v1 is answered in OpenAI's shape too.
     @app.exception_handler(StarletteHTTPException)

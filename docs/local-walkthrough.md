@@ -110,4 +110,4 @@ on macOS. Bind only to localhost for this local demonstration.
 
 Ctrl+C stops each foreground service. Stop the router before changing `.env`, then
 restart it. On Ctrl+C answers in progress are finished first. Browser Stop ends the request
-on the server too: the Jev call and the generation are stopped. No cloud deployment was performed.
+on the server too: the generation is stopped, and a Jev call under way finishes and is remembered. No cloud deployment was performed.

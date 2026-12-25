@@ -93,8 +93,14 @@ class Settings:
             yield "JEV_DAILY_BUDGET_USD must be 0 (no budget) or an amount in dollars"
         if self.cache_entries < 0:
             yield "ROUTER_CACHE_ENTRIES must be 0 (no cache) or more"
-        url = urlsplit(self.llm_url)
-        if url.scheme not in {"http", "https"} or not url.hostname:
+        try:
+            url = urlsplit(self.llm_url)
+            # Reading the port checks it: one that is no number up to 65535 raises, as an
+            # unclosed bracket does above. The client would refuse either at every question.
+            address = url.scheme in {"http", "https"} and url.hostname and url.port != 0
+        except ValueError:
+            address = False
+        if not address:
             yield "LLM_BASE_URL must be an http:// or https:// address"
         elif "?" in self.llm_url or "#" in self.llm_url:
             # The paths are added at the end, so they would land in the query or the fragment.

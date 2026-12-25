@@ -112,3 +112,21 @@ def test_a_gateway_address_with_a_query_or_a_fragment_is_refused(env, url):
     env(LLM_BASE_URL=url)
     with pytest.raises(ConfigError, match="LLM_BASE_URL must not have a query or a fragment"):
         Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[::1/v1", "http://gateway:80a0/v1", "http://gateway:80000/v1"]
+)
+def test_a_gateway_address_with_a_broken_host_or_port_is_named_like_any_other_mistake(env, url):
+    """An unclosed bracket ended `check` in a traceback, and a port that is no port passed it:
+    the router then answered 500 to every question and every readiness probe."""
+    env(LLM_BASE_URL=url, ROUTER_MODE="prod")
+    with pytest.raises(ConfigError, match="LLM_BASE_URL must be an http:// or https://") as error:
+        Settings.from_env()
+    assert "ROUTER_MODE" in str(error.value), "the other mistakes are still named"
+
+
+@pytest.mark.parametrize("url", ["http://[::1]:8000/v1", "https://gateway/v1", "http://gateway:80"])
+def test_a_gateway_address_with_a_port_or_without_one_is_fine(env, url):
+    env(LLM_BASE_URL=url)
+    assert Settings.from_env().llm_url == url

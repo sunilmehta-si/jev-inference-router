@@ -146,6 +146,31 @@ async def test_a_null_max_tokens_takes_the_default(field):
     assert generator.asked[2] == ChatRequest.model_fields["max_tokens"].default
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("unset", "given"),
+    [("max_tokens", "max_completion_tokens"), ("max_completion_tokens", "max_tokens")],
+)
+async def test_a_null_limit_does_not_hide_the_one_that_was_set(unset, given):
+    """`max_tokens: null` beside `max_completion_tokens: 64` was answered with the default 192."""
+    generator = Answer(Generation("Linux is"))
+    app = create_app(LIVE, DemoDecider(), generator)
+    question = {"model": "jev-router", "messages": [{"role": "user", "content": "Explain Linux"}]}
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/v1/chat/completions", json=question | {unset: None, given: 64}, headers=KEY
+        )
+    assert response.status_code == 200 and generator.asked[2] == 64
+
+
+@pytest.mark.asyncio
+async def test_a_null_stream_is_no_stream_as_in_openais_api():
+    """A wrapper that passes `stream=None` on sends `"stream": null`, which was refused with 400."""
+    response = await complete(Generation("Linux is"), stream=None, stream_options=None, n=None)
+    assert response.status_code == 200 and response.json()["object"] == "chat.completion"
+
+
 async def ask_with(content):
     generator = Answer(Generation("Linux is"))
     app = create_app(LIVE, DemoDecider(), generator)

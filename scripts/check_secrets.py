@@ -1,5 +1,6 @@
 """Check Git's index and history without displaying secret bytes."""
 
+import os
 import re
 import subprocess
 import sys
@@ -64,6 +65,8 @@ def problem():
 
 
 def main():
+    # Git lists only the files below the directory it is run in, and .env is at the top.
+    os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n"))
     if found := problem():
         sys.exit(f"FAIL: {found}")
     print("PASS: private files untracked; configured keys absent from index and history")

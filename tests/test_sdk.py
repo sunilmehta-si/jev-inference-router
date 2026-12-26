@@ -1,3 +1,4 @@
+import logging
 import time
 from types import SimpleNamespace
 
@@ -108,6 +109,22 @@ async def test_a_decision_without_reported_usage_is_still_a_decision():
     decision = await decider.decide("Explain Linux", [])
     assert decision.selected_route == "local_llm" and decision.input_tokens is None
     await decider.close()
+
+
+@pytest.mark.asyncio
+async def test_the_sdk_logs_no_question_where_everything_is_logged(caplog):
+    """The SDK logs each request and response whole at DEBUG, and follows the root logger unless
+    it has a level of its own. The router set TYPESAFE_LOG_LEVEL=off to prevent that, but the SDK
+    reads the variable once, at its import, which is before the router sets it or reads .env."""
+    caplog.set_level(logging.DEBUG)
+    decider, calls = upstream(
+        httpx2.Response(500, text="what Jev answered"), httpx2.Response(200, json=ANSWER)
+    )
+    await decider.decide("Explain Linux", [])
+    await decider.close()
+    assert len(calls) == 2
+    assert "Explain Linux" not in caplog.text and "what Jev answered" not in caplog.text
+    assert not [record for record in caplog.records if record.name.startswith("typesafe_sdk")]
 
 
 def test_an_unknown_cost_is_not_zero():

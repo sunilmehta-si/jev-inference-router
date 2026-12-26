@@ -111,6 +111,34 @@ async def test_the_fixed_answers_do_not_depend_on_the_spacing(question):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "route"),
+    [
+        ("How do I set up this\nrouter?", "retrieve"),
+        ("What does the router  API accept?", "retrieve"),
+        ("Fix  the deployment", "clarify"),
+        ("Please help\tme with it", "clarify"),
+    ],
+)
+async def test_the_keyword_rules_do_not_depend_on_the_spacing(question, route):
+    """A line break inside "this router" sent a question about the project to the model alone."""
+    rules = pipeline(DecisionUnavailable("timeout"), fallback="rules")
+    assert (await rules.plan(question)).route == route
+    assert (await rules.plan(" ".join(question.split()))).route == route
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("apostrophe", ["\u2019", "\u2018", "\u02bc"])
+async def test_the_apostrophe_a_phone_types_is_an_apostrophe(apostrophe):
+    """Phones and word processors turn ' into \u2019: the fixed answer was then paid for at Jev."""
+    fixed = pipeline(decision())
+    plan = await fixed.plan(f"What is this router{apostrophe}s output token limit?")
+    assert "512" in (plan.text or "") and fixed.decider.calls == 0
+    rules = pipeline(DecisionUnavailable("timeout"), fallback="rules")
+    assert (await rules.plan(f"What does the router{apostrophe}s cache keep?")).route == "retrieve"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", DecisionUnavailable.REASONS)
 async def test_the_cost_of_a_failed_call_agrees_with_the_budget(reason):
     """The answer and the budget count the same failure the same way: free, or unknown."""

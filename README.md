@@ -21,7 +21,8 @@ Built by [Sunil Mehta](https://github.com/sunilmehta-si), alongside
 - An OpenAI-compatible API, with the route beside the answer.
 - It keeps going when Jev fails: a breaker for outages, an optional fallback to keyword rules, a daily
   budget, and a cache, so a repeated question is not paid for twice.
-- Work that stops when the caller leaves: the Jev call and the generation are cancelled.
+- Work that stops when the caller leaves: the generation is cancelled. A Jev call already under way finishes and is
+  remembered for the next caller of that question (with `ROUTER_CACHE_ENTRIES=0` it is cancelled too).
 - Metrics, alerts and a log that say why something failed, and never contain a question or a key.
 - Reproducible comparisons against simple rules and local Qwen classification, with the
   [uncertainty behind each score](evaluations/analysis.md).

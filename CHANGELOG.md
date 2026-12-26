@@ -27,6 +27,21 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `scripts/check_secrets.py` reads `.env` as the router does, so a comment after a key no longer hides it, and
   names an `.env` that Git does not ignore instead of ending in a traceback.
 - `scripts/evaluate.py --reverse-options`: a failed second call keeps the first call's decision.
+- OpenAI clients: a null parameter is one that was not sent. `"stream": null` was a 400, and `"max_tokens": null`
+  beside `max_completion_tokens` was answered with the default limit.
+- A caller without the key gets the 401 for a body that is not JSON too; it got a 422 and was counted as `invalid`.
+- A question with half a surrogate pair, or NaN in a field, is a 422. It was a 500 with the question in the server's
+  traceback.
+- The fixed answers and the keyword rules read the apostrophe a phone types (`router’s`) and any spacing between
+  their words. Such a question was paid for at Jev, or went to the model without its documents.
+- `check` refuses a `TYPESAFE_API_KEY` the SDK refuses at start (a placeholder with spaces, a key outside ASCII) and
+  an `LLM_BASE_URL` with an unclosed bracket or a port that is none.
+- The SDK logs no question, whatever `TYPESAFE_LOG_LEVEL` or the root logger's level was when it was imported.
+- `scripts/check_secrets.py` covers the whole repository when run from a subdirectory; it printed PASS there with a
+  tracked `.env`.
+- `scripts/analyze.py`: a question answered by the wrong route is not also counted as clarified.
+- Docs: a caller that hangs up stops the generation. A Jev call under way finishes and is remembered, unless
+  `ROUTER_CACHE_ENTRIES=0`; the documents said it was stopped.
 
 ## [0.3.0] - 2026-12-17
 

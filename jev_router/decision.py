@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 
 from pydantic import ValidationError
@@ -18,6 +19,11 @@ from typesafe_sdk import (
 )
 
 from .models import Decision
+
+# The SDK logs each request and response whole at DEBUG, the question included, and without a
+# level of its own it follows the root logger. It reads TYPESAFE_LOG_LEVEL once, when it is
+# imported, which is before any .env file is read: so its logger is turned off here instead.
+logging.getLogger("typesafe_sdk").setLevel(logging.CRITICAL + 1)
 
 OPTIONS = {
     "local_llm": "A self-contained general explanation, writing or coding question.",
@@ -147,8 +153,19 @@ class JevDecider:
             raise DecisionUnavailable(failure_reason(exc)) from exc
 
 
+# What a phone or a word processor writes for the ' in "router's".
+APOSTROPHES = str.maketrans(dict.fromkeys("\u2019\u2018\u02bc", "'"))
+
+
+def plain(question):
+    """The question as the keyword rules and the fixed answers compare it: in lower case, with
+    its words one space apart, and with the apostrophe of a keyboard."""
+    return " ".join(question.lower().translate(APOSTROPHES).split())
+
+
 def rule_route(question):
-    text = question.lower()
+    # The keywords are pairs of words: a line break or two spaces between them is the same pair.
+    text = plain(question)
     if any(
         w in text
         for w in (

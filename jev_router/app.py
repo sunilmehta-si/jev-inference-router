@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from importlib.resources import files
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import (
     http_exception_handler,
     request_validation_exception_handler,
@@ -58,15 +59,29 @@ def create_app(settings=None, decider=None, generator=None):
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        first = exc.errors()[0]
+        not_json = first["type"] == "json_invalid"
+        if not_json:
+            # FastAPI reads the body as JSON before it asks for the key, so only this mistake
+            # arrives here from a caller without one. Every route that takes a body wants the key.
+            try:
+                authenticate(request)
+            except HTTPException as denied:
+                return await refused(request, denied)
         metrics.rejected.labels("invalid").inc()
         if request.url.path.startswith("/v1/"):
-            first = exc.errors()[0]
-            if first["type"] == "json_invalid":
+            if not_json:
                 # Its location is a character position, not a field.
                 return openai_api.error(400, "The request body is not valid JSON")
             where = ".".join(str(part) for part in first["loc"] if part != "body")
             return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
-        return await request_validation_exception_handler(request, exc)
+        try:
+            return await request_validation_exception_handler(request, exc)
+        except ValueError:
+            # The answer repeats what was sent, and half a surrogate pair or NaN cannot be
+            # written as JSON: the same errors then, without the value.
+            errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+            return JSONResponse({"detail": jsonable_encoder(errors)}, 422)
 
     # Starlette's own: an unknown path or method under /v1 is answered in OpenAI's shape too.
     @app.exception_handler(StarletteHTTPException)

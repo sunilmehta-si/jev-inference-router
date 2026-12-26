@@ -48,7 +48,8 @@ def at_limit(rows, confidence_min, needs_context_max=0.65):
     ]
     wrong = sum(r["selected_route"] != r["expected"] for r in answered)
     due = sum(r["expected"] != "clarify" for r in rows)
-    return len(answered), wrong, due - (len(answered) - wrong)
+    # A question answered by the wrong route was answered: it is in `wrong`, and not here too.
+    return len(answered), wrong, due - sum(r["expected"] != "clarify" for r in answered)
 
 
 def percent(value):

@@ -67,5 +67,6 @@ document ingestion, shell execution, infrastructure modification, or agent tool 
 | `inputs.py` | The fingerprint of what Jev is sent, which ties the published results to the code |
 
 A slot is given back however a request ends: answered, failed, timed out, or left by the caller. A
-caller that hangs up stops the Jev call and the generation. `tests/test_server.py` does this over a
-real connection.
+caller that hangs up stops the generation. A Jev call already under way finishes, so that its decision is
+remembered for the next caller of that question; with `ROUTER_CACHE_ENTRIES=0` it is stopped too.
+`tests/test_server.py` does this over a real connection.

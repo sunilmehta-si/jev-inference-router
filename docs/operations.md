@@ -76,7 +76,8 @@ spent budget and a failing model. `make alerts-check` runs their tests.
 
 One JSON line for each request, with its route, reason, timing and outcome, and `jev_failure` when
 there was one. No question, answer or key is logged. `X-Request-ID` is taken from the caller or made
-up, and returned. A `client_gone` outcome is a caller that hung up; its work was stopped.
+up, and returned. A `client_gone` outcome is a caller that hung up: its generation was stopped, and a Jev call
+under way finished and was remembered (stopped too with `ROUTER_CACHE_ENTRIES=0`).
 
 ## Kubernetes
 

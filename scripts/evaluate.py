@@ -7,6 +7,7 @@ import platform
 import statistics
 import sys
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from jev_router import __version__  # noqa: E402
-from jev_router.config import Settings  # noqa: E402
+from jev_router.config import ConfigError, Settings  # noqa: E402
 from jev_router.decision import (  # noqa: E402
     OPTIONS,
     DecisionUnavailable,
@@ -59,9 +60,18 @@ def summarize(rows, predicted="route", latency="duration_ms"):
     }
 
 
+def live_settings():
+    """The router's settings, held to the rules of live mode whatever ROUTER_MODE says. Nobody calls
+    the router here, so its own key may be missing."""
+    settings = Settings.from_env()
+    if not settings.typesafe_key:
+        raise ConfigError("A live evaluation requires TYPESAFE_API_KEY")
+    return replace(settings, mode="live", router_key=settings.router_key or "not used")
+
+
 async def run(args):
     cases = json.loads((ROOT / "evaluations/cases.json").read_text())
-    settings = Settings.from_env() if args.mode == "live" else Settings()
+    settings = live_settings() if args.mode == "live" else Settings()
     decider = JevDecider(settings) if args.mode == "live" else DemoDecider()
     generator = LocalGenerator(settings) if args.include_qwen else None
     knowledge = Knowledge()
@@ -205,4 +215,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if options.mode == "demo" and (options.include_qwen or options.reverse_options):
         parser.error("Live comparison options require --mode live")
-    sys.exit(asyncio.run(run(options)))
+    try:
+        sys.exit(asyncio.run(run(options)))
+    except ConfigError as problem:
+        sys.exit(f"Configuration: {problem}")

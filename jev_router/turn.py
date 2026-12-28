@@ -25,11 +25,11 @@ class Turn:
         self.route, self.generated = plan.route, plan.text is None
         self.fields |= plan.log_fields()
 
-    def timed_out(self):
+    def timed_out(self, waited=True):
         """The request's time is up. It ends before the model's own timeout, so a model that hangs
-        is counted here."""
+        is counted here, when the turn `waited` for it and not for a slow reader."""
         self.outcome = "timeout"
-        if self.generated:
+        if self.generated and waited:
             self.metrics.generation_failures.labels("timeout").inc()
 
     def end(self):

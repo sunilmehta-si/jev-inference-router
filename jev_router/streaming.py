@@ -11,16 +11,24 @@ from .generation import GenerationUnavailable
 TOO_SLOW = "Request exceeded its time budget"
 
 
+class ReaderTooSlow(TimeoutError):
+    """The time ran out while a piece was out with the reader, not while the model wrote."""
+
+
 async def until(deadline, items):
     """The items, each awaited no later than the deadline. No timeout is open while one is out
     with the reader, since its cancellation would then land in the reader's code."""
     async with aclosing(items):
         while True:
-            async with asyncio.timeout_at(deadline):
-                try:
-                    item = await anext(items)
-                except StopAsyncIteration:
-                    return
+            late = asyncio.get_running_loop().time() >= deadline
+            try:
+                async with asyncio.timeout_at(deadline):
+                    try:
+                        item = await anext(items)
+                    except StopAsyncIteration:
+                        return
+            except TimeoutError:
+                raise ReaderTooSlow if late else TimeoutError from None
             yield item
 
 
@@ -40,8 +48,8 @@ async def events(turn, pipeline, payload, seconds):
     except GenerationUnavailable as failure:
         turn.outcome = "generation_unavailable"
         yield {"type": "error", "status": 503, "detail": failure.message}
-    except TimeoutError:
-        turn.timed_out()
+    except TimeoutError as slow:
+        turn.timed_out(waited=not isinstance(slow, ReaderTooSlow))
         yield {"type": "error", "status": 504, "detail": TOO_SLOW}
 
 

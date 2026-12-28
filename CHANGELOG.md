@@ -42,6 +42,25 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `scripts/analyze.py`: a question answered by the wrong route is not also counted as clarified.
 - Docs: a caller that hangs up stops the generation. A Jev call under way finishes and is remembered, unless
   `ROUTER_CACHE_ENTRIES=0`; the documents said it was stopped.
+- `check` and the start refuse a `ROUTER_API_KEY` outside ASCII, which gave a 401 to every caller with the right
+  key, and in live mode an `LLM_API_KEY` outside ASCII or an `LLM_BASE_URL` the HTTP client refuses
+  (`http://10.0.0.300:8000/v1`), which gave 500s.
+- A body that is not UTF-8 is refused like any other that is not JSON: a caller without the key gets the 401, and
+  the refusal is counted.
+- A streamed answer may hold U+2028, U+2029 or U+0085; it was cut there and failed.
+- A gateway that redirects is `rejected` in a stream too, and token usage that cannot be read is unknown instead of
+  a 500.
+- A model that hangs counts in `router_generation_failures_total`, so `LocalModelFailing` fires for it. A reader too
+  slow for the deadline does not count.
+- `JevPaused` needs a question that failed in the last five minutes. After a short outage it went on for as long as
+  nobody asked anything.
+- `router_jev_input_tokens_total` counts the call of a caller who left, as the budget does.
+- An `.env` below the top directory stays out of the image; `jev_router/.env` went in with its keys.
+- `scripts/check_secrets.py` reads commit and tag messages and UTF-16 files, and drops the space around a key as the
+  router does.
+- `scripts/analyze.py` counts a failed call as a wrong answer instead of ending in a traceback, and its text follows
+  the report. `scripts/evaluate.py --mode live` names what is missing in the configuration.
+- The keyword rules no longer read "prefix the" and "suffix the" as a request to fix something.
 
 ## [0.3.0] - 2026-12-17
 

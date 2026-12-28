@@ -51,6 +51,8 @@ class Breaker(Guard):
             raise
         else:
             self.failed = 0
+            # Here, and not where the caller gets it: a call whose caller left is billed as well.
+            self.metrics.input_tokens.inc(decision.input_tokens or 0)
             return decision
         finally:
             # A call that started before the circuit opened may end now; the test goes on.

@@ -6,8 +6,11 @@ from test_pipeline import Decider, decision
 
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable
+from jev_router.generation import DemoGenerator
 from jev_router.guards import Breaker, Budget, Cache, guarded
 from jev_router.metrics import Metrics
+from jev_router.pipeline import Pipeline
+from jev_router.pricing import cost_usd
 
 
 class Clock:
@@ -216,3 +219,31 @@ async def test_the_spend_shown_is_back_at_zero_at_midnight_without_a_call():
     day[0] = date(2026, 12, 18)
     assert "router_jev_spent_today_usd 0.0\n" in metrics.render().decode()
     assert jev.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_the_tokens_of_a_call_whose_caller_left_are_counted_too():
+    """The call goes on and is billed. The budget counted it, router_jev_input_tokens_total did
+    not, so the two disagreed about the same calls."""
+    release = asyncio.Event()
+
+    class Slow(Decider):
+        async def decide(self, *args):
+            await release.wait()
+            return decision(input_tokens=400)
+
+    settings, metrics = Settings(daily_budget_usd=1), Metrics()
+    router = Pipeline(settings, guarded(Slow(None), metrics, settings), DemoGenerator(), metrics)
+    left = asyncio.create_task(router.plan("Explain Linux"))
+    await asyncio.sleep(0)
+    left.cancel()
+    await asyncio.gather(left, return_exceptions=True)
+    release.set()
+    await asyncio.sleep(0.01)
+    assert "router_jev_input_tokens_total 400.0" in metrics.render().decode()
+    await router.plan("Explain Linux")
+    await router.plan("Explain Windows")
+    text = metrics.render().decode()
+    assert "router_jev_input_tokens_total 800.0" in text, "once a call, and none for a cached one"
+    spent = metrics.registry.get_sample_value("router_jev_spent_today_usd")
+    assert spent == pytest.approx(cost_usd(800)), "what the budget counted for the same calls"

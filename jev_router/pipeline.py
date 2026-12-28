@@ -112,8 +112,6 @@ class Pipeline:
             return plan
         if not decision.cached:
             self.metrics.decision_latency.observe(decision.duration_ms / 1000)
-        if decision.source == "jev":
-            self.metrics.input_tokens.inc(decision.input_tokens or 0)
         route, reason, relevant = self.policy.apply(decision, documents)
         if decision.source == "jev":
             agree = "yes" if rule_route(question) == route else "no"

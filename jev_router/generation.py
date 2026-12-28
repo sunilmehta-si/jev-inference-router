@@ -117,8 +117,7 @@ class LocalGenerator:
         pieces, usage, finish, done = [], {}, None, False
         try:
             async with self.client.stream("POST", **request) as response:
-                if response.is_error:
-                    response.raise_for_status()
+                response.raise_for_status()
                 async for line in lines(response):
                     if not line.startswith("data:"):
                         continue

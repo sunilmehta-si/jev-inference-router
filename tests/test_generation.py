@@ -169,3 +169,20 @@ async def test_a_streamed_answer_may_hold_any_character_that_json_allows(end):
     gateway = generator(lambda r: httpx.Response(200, content=network()))
     pieces, whole = await collect(gateway.stream("Explain Linux", [], 64))
     assert pieces == [text] and whole.text == text
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_is_the_same_failure_streamed_or_not():
+    """A gateway behind http:// that sends everyone to https:// was "an answer that could not be
+    read" in a stream, and a refused request in a whole answer and in /readyz."""
+    moved = httpx.Response(307, headers={"Location": "https://gateway/v1/chat/completions"})
+    gateway, reasons = generator(lambda r: moved), []
+    for asked in (
+        gateway.answer("Explain Linux", [], 64),
+        collect(gateway.stream("Explain Linux", [], 64)),
+        gateway.check(),
+    ):
+        with pytest.raises(GenerationUnavailable) as failed:
+            await asked
+        reasons.append(failed.value.reason)
+    assert reasons == ["rejected"] * 3

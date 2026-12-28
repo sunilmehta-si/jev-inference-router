@@ -36,8 +36,9 @@ def configured_keys():
     return [v.encode() for n, v in values.items() if n.endswith("KEY") and len(v or "") >= 16]
 
 
-def blobs():
-    """The content of every file version in the history and the index, from one Git process."""
+def contents():
+    """Every file version in the history and the index, and every commit and tag with its message,
+    from one Git process."""
     ids = {line.split()[0] for line in git("rev-list", "--objects", "--all").splitlines()}
     ids |= {line.split()[1] for line in git("ls-files", "--stage").splitlines()}
     out = git("cat-file", "--batch", input=b"\n".join(sorted(ids)) + b"\n")
@@ -46,7 +47,7 @@ def blobs():
         end = out.index(b"\n", at)
         _, kind, size = out[at:end].split()
         at = end + 1 + int(size) + 1
-        if kind == b"blob":
+        if kind != b"tree":
             yield out[end + 1 : at - 1]
 
 
@@ -56,7 +57,7 @@ def problem():
     if Path(".env").exists() and not ignored(".env"):
         return ".env is not ignored by Git, so it could be committed"
     keys = configured_keys()
-    for data in blobs():
+    for data in contents():
         if any(key in data for key in keys):
             return "a configured secret occurs in Git content"
         if CREDENTIAL.search(data):

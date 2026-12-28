@@ -90,3 +90,14 @@ def test_the_whole_repository_is_checked_wherever_the_check_is_run(repo):
     assert check(path / "docs") == (1, "FAIL: a configured secret occurs in Git content\n")
     git("add", "--force", ".env")
     assert check(path / "docs") == (1, "FAIL: private configuration is tracked\n")
+
+
+@pytest.mark.parametrize("where", ["commit", "tag"])
+def test_a_key_in_a_commit_message_or_a_tag_is_in_the_history(repo, where):
+    """Only file contents were read, so a key pasted into a message passed as absent."""
+    path, git, _ = repo
+    if where == "commit":
+        git("commit", "--allow-empty", "--message", f"use {KEY}")
+    else:
+        git("tag", "--annotate", "--message", f"use {KEY}", "v1")
+    assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")

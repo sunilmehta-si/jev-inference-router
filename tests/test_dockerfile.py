@@ -65,3 +65,11 @@ def test_the_health_check_follows_router_port(variable):
         checked = subprocess.run([sys.executable, *rest], env=env, capture_output=True, timeout=10)
         server.shutdown()
     assert checked.returncode == 0, checked.stderr.decode()
+
+
+def test_a_private_file_in_any_directory_stays_out_of_the_image():
+    """Unlike Git, Docker takes a name without **/ as the one at the top only. The router reads
+    jev_router/.env before the .env at the top, and COPY jev_router put it into the image."""
+    excluded = (Path(__file__).resolve().parents[1] / ".dockerignore").read_text().split()
+    for name in (".env", ".env.*", "typesafe.txt"):
+        assert f"**/{name}" in excluded, name

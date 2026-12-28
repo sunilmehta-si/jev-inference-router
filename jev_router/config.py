@@ -33,6 +33,12 @@ VARIABLES = {
 }
 
 
+def sendable(key):
+    """Whether every client sends the key as the same bytes in a header. Outside ASCII some send
+    UTF-8, some Latin-1, and most refuse to."""
+    return key.isascii() and key.isprintable()
+
+
 class ConfigError(ValueError):
     """Everything wrong with the configuration, by variable name and never by value."""
 
@@ -76,13 +82,12 @@ class Settings:
             yield "ROUTER_FALLBACK must be clarify or rules"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):
             yield "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
-        elif self.mode == "live" and not (
-            self.typesafe_key.isascii()
-            and self.typesafe_key.isprintable()
-            and " " not in self.typesafe_key
-        ):
+        elif self.mode == "live" and (not sendable(self.typesafe_key) or " " in self.typesafe_key):
             # The SDK refuses such a key when the router starts: a placeholder left in .env.
             yield "TYPESAFE_API_KEY must be printable ASCII without spaces"
+        if not sendable(self.router_key):
+            # Asked for in demo mode too. No caller could send it, so each would get a 401.
+            yield "ROUTER_API_KEY must be printable ASCII"
         for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):
             if not 0 <= getattr(self, name) <= top:
                 yield f"{VARIABLES[name]} must be between 0 and {top}"

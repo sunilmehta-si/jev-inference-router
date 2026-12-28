@@ -146,3 +146,14 @@ def test_a_typesafe_key_that_the_sdk_refuses_is_a_configuration_mistake(env, key
         AsyncTypeSafeClient(api_key=key)  # the SDK's own rule, and no stricter one
     env(ROUTER_MODE="demo")
     assert Settings.from_env().typesafe_key == key, "demo mode never sends it"
+
+
+@pytest.mark.parametrize("mode", ["demo", "live"])
+@pytest.mark.parametrize("key", ["ключ" * 6, "clé" * 8, "r" * 24 + "\udcff", "r" * 24 + "\n" + "r"])
+def test_a_router_key_that_no_caller_can_send_is_a_configuration_mistake(env, mode, key):
+    """`check` called it valid, and every caller with the right key then got a 401: a header is
+    read as Latin-1, so the UTF-8 bytes of the key were compared with something else."""
+    env(ROUTER_MODE=mode, TYPESAFE_API_KEY="t" * 24, ROUTER_API_KEY=key)
+    with pytest.raises(ConfigError, match="ROUTER_API_KEY must be printable ASCII") as error:
+        Settings.from_env()
+    assert key not in str(error.value)

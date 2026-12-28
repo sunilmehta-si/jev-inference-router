@@ -64,6 +64,14 @@ class Generation:
     truncated: bool = False
 
 
+def reported(usage):
+    """(prompt tokens, completion tokens), None for a number that is missing or is none: the answer
+    itself is still good."""
+    usage = usage if isinstance(usage, dict) else {}
+    counts = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    return [n if type(n) is int and n >= 0 else None for n in counts]
+
+
 def system_prompt(documents):
     if not documents:
         return SYSTEM
@@ -114,7 +122,7 @@ class LocalGenerator:
         """Yields the answer's text in pieces, then one Generation with the whole of it."""
         request = self.request(question, documents, max_tokens)
         request["json"] |= {"stream": True, "stream_options": {"include_usage": True}}
-        pieces, usage, finish, done = [], {}, None, False
+        pieces, usage, finish, done = [], None, None, False
         try:
             async with self.client.stream("POST", **request) as response:
                 response.raise_for_status()
@@ -147,9 +155,7 @@ class LocalGenerator:
             AttributeError,
         ) as exc:
             raise failure(exc) from exc
-        yield Generation(
-            text, usage.get("prompt_tokens"), usage.get("completion_tokens"), finish == "length"
-        )
+        yield Generation(text, *reported(usage), finish == "length")
 
     def request(self, question, documents, max_tokens):
         return {
@@ -172,16 +178,12 @@ class LocalGenerator:
             response = await self.client.post(**self.request(question, documents, max_tokens))
             response.raise_for_status()
             body = response.json()
-            choice, usage = body["choices"][0], body.get("usage") or {}
+            choice = body["choices"][0]
             content = choice["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("Empty answer")
-            return Generation(
-                content,
-                usage.get("prompt_tokens"),
-                usage.get("completion_tokens"),
-                choice.get("finish_reason") == "length",
-            )
+            truncated = choice.get("finish_reason") == "length"
+            return Generation(content, *reported(body.get("usage")), truncated)
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise failure(exc) from exc
 

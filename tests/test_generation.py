@@ -186,3 +186,34 @@ async def test_a_redirect_is_the_same_failure_streamed_or_not():
             await asked
         reasons.append(failed.value.reason)
     assert reasons == ["rejected"] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "usage",
+    [
+        [40, 3],
+        "none",
+        {"prompt_tokens": "40", "completion_tokens": 3.5},
+        {"prompt_tokens": -1, "completion_tokens": True},
+    ],
+)
+async def test_an_answer_whose_token_usage_cannot_be_read_is_still_an_answer(usage):
+    """It was a 500, or a stream cut off after its last word: a missing usage is fine, and one
+    that makes no sense says no less."""
+
+    def gateway(request):
+        if not json.loads(request.content)["stream"]:
+            return completion("Linux.", usage=usage)
+        body = sse(delta("Linux.", "stop"), {"choices": [], "usage": usage}, "[DONE]")
+        return httpx.Response(200, text=body)
+
+    unknown = {"prompt_tokens": None, "completion_tokens": None}
+    for path in ("/api/chat", "/api/chat/stream"):
+        app = create_app(Settings(), DemoDecider(), generator(gateway))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test"
+        ) as client:
+            response = await client.post(path, json={"question": "Explain Linux"})
+        assert response.status_code == 200
+        assert json.loads(response.text.splitlines()[-1])["usage"] == unknown

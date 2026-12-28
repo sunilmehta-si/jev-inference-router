@@ -75,6 +75,17 @@ def system_prompt(documents):
     )
 
 
+async def lines(response):
+    """The lines of a stream of events. The client's own reader also breaks at characters such as
+    U+2028, which may stand inside the JSON of an event."""
+    rest = ""
+    async for piece in response.aiter_text():
+        *whole, rest = (rest + piece).split("\n")
+        for line in whole:
+            yield line
+    yield rest
+
+
 class LocalGenerator:
     def __init__(self, settings, client=None):
         self.settings = settings
@@ -108,7 +119,7 @@ class LocalGenerator:
             async with self.client.stream("POST", **request) as response:
                 if response.is_error:
                     response.raise_for_status()
-                async for line in response.aiter_lines():
+                async for line in lines(response):
                     if not line.startswith("data:"):
                         continue
                     data = line.removeprefix("data:").strip()

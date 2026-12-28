@@ -150,3 +150,22 @@ def test_the_model_may_take_as_long_as_the_request_allows(seconds):
     timeout = LocalGenerator(Settings(request_timeout=seconds)).client.timeout
     assert (timeout.read, timeout.write, timeout.pool) == (seconds, seconds, seconds)
     assert timeout.connect == 5.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+async def test_a_streamed_answer_may_hold_any_character_that_json_allows(end):
+    """The client's line reader also breaks at U+2028, U+2029 and U+0085, which vLLM writes as
+    they are: the event was cut in two, and the answer was one that could not be read."""
+    text = "one\u2028two\u2029three\u0085four café"
+    events = [json.dumps(delta(text), ensure_ascii=False), json.dumps(delta(finish="stop"))]
+    # No line end after the last event, and pieces from the network that end inside a character.
+    raw = f"{end}{end}".join(f"data: {event}" for event in events).encode()
+
+    async def network():
+        for at in range(0, len(raw), 7):
+            yield raw[at : at + 7]
+
+    gateway = generator(lambda r: httpx.Response(200, content=network()))
+    pieces, whole = await collect(gateway.stream("Explain Linux", [], 64))
+    assert pieces == [text] and whole.text == text

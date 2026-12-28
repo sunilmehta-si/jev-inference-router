@@ -171,7 +171,7 @@ def create_app(settings=None, decider=None, generator=None):
             turn.outcome = "client_gone"
             return None
         except TimeoutError:
-            turn.outcome = "timeout"
+            turn.timed_out()
             raise HTTPException(504, TOO_SLOW) from None
         finally:
             turn.end()

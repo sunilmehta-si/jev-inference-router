@@ -41,7 +41,7 @@ async def events(turn, pipeline, payload, seconds):
         turn.outcome = "generation_unavailable"
         yield {"type": "error", "status": 503, "detail": failure.message}
     except TimeoutError:
-        turn.outcome = "timeout"
+        turn.timed_out()
         yield {"type": "error", "status": 504, "detail": TOO_SLOW}
 
 

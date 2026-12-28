@@ -134,3 +134,35 @@ async def test_a_refusal_is_a_status_and_not_an_event():
     await ask(app)
     response, body = await ask(app)
     assert response.status_code == 429 and int(response.headers["retry-after"]) > 50
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
+async def test_a_model_that_hangs_counts_as_a_failure_of_the_model(path):
+    """The request's deadline ends such an answer before the model's own timeout can, so
+    router_generation_failures_total stayed at 0 and LocalModelFailing never fired."""
+
+    class Hanging(DemoGenerator):
+        async def answer(self, *args):
+            await asyncio.sleep(10)
+
+        async def stream(self, *args):
+            await asyncio.sleep(10)
+            yield "never"
+
+    class HangingJev(DemoDecider):
+        async def decide(self, *args):
+            await asyncio.sleep(10)
+
+    async def failures(decider, generator):
+        settings = Settings(request_timeout=0.05, decision_timeout=0.04)
+        app = create_app(settings, decider, generator)
+        transport = httpx.ASGITransport(app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            asked = await client.post(path, json={"question": "Explain Linux"})
+            assert "time budget" in asked.text
+            metrics = (await client.get("/metrics")).text
+        return 'router_generation_failures_total{reason="timeout"} 1.0' in metrics
+
+    assert await failures(DemoDecider(), Hanging())
+    assert not await failures(HangingJev(), DemoGenerator()), "the model was not asked"

@@ -170,3 +170,20 @@ def test_a_gateway_key_that_cannot_be_sent_is_a_configuration_mistake(env, key):
     assert key not in str(error.value)
     env(ROUTER_MODE="demo")
     assert Settings.from_env().llm_key == key, "demo mode never sends it"
+
+
+@pytest.mark.parametrize(
+    "url", ["http://10.0.0.300:8000/v1", "http://gate\x01way/v1", "http://☃.example/v1"]
+)
+def test_a_gateway_address_that_the_client_refuses_is_a_configuration_mistake(env, url):
+    """The client's error for these is not one of its request errors, so it was not caught:
+    /readyz and every question were a 500."""
+    env(LLM_BASE_URL=url)
+    with pytest.raises(ConfigError, match="LLM_BASE_URL must be an http:// or https://"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("url", ["http://my_gateway:8000/v1", "http://bücher.example/v1"])
+def test_a_gateway_address_that_the_client_takes_is_fine(env, url):
+    env(LLM_BASE_URL=url)
+    assert Settings.from_env().llm_url == url

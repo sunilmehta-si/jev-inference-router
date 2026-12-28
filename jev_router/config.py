@@ -3,6 +3,7 @@ import os
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+import httpx
 from dotenv import load_dotenv
 
 # Each setting and the environment variable that sets it. A variable that is unset or blank
@@ -112,7 +113,10 @@ class Settings:
             # Reading the port checks it: one that is no number up to 65535 raises, as an
             # unclosed bracket does above. The client would refuse either at every question.
             address = url.scheme in {"http", "https"} and url.hostname and url.port != 0
-        except ValueError:
+            # The client's own rules: it refuses an IPv4 address with a part above 255, a control
+            # character, and a name that IDNA does not allow.
+            address = address and httpx.URL(self.llm_url).host
+        except (ValueError, httpx.InvalidURL):
             address = False
         if not address:
             yield "LLM_BASE_URL must be an http:// or https:// address"

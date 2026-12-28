@@ -191,6 +191,28 @@ async def test_a_caller_without_the_key_learns_nothing_about_the_request_format(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream", "/v1/chat/completions"])
+async def test_a_body_that_is_not_utf_8_is_a_body_that_is_not_json(path):
+    """FastAPI answers one with a 400 of its own, which a caller without the key got too, and
+    which was in no metric."""
+    settings = Settings(mode="live", typesafe_key="t" * 24, router_key="r" * 24)
+    app = create_app(settings, DemoDecider(), DemoGenerator())
+    headers, body = {"Content-Type": "application/json"}, '{"question": "café"}'.encode("latin-1")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        assert (await client.post(path, content=body, headers=headers)).status_code == 401
+        headers["Authorization"] = "Bearer " + "r" * 24
+        refused = await client.post(path, content=body, headers=headers)
+        broken = await client.post(path, content=b"{", headers=headers)
+        metrics = (await client.get("/metrics")).text
+    assert refused.status_code == broken.status_code
+    assert "JSON" in refused.text and "JSON" in broken.text
+    assert 'router_rejected_total{reason="auth"} 1.0' in metrics
+    assert 'router_rejected_total{reason="invalid"} 2.0' in metrics
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream", "/v1/chat/completions"])
 async def test_a_caller_without_the_key_gets_401_for_a_body_that_is_not_json_too(path):
     """FastAPI reads the body as JSON before it asks for the key, so this caller was told where
     its JSON broke, and counted as an invalid request instead of a refused key."""

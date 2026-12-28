@@ -101,3 +101,13 @@ def test_a_key_in_a_commit_message_or_a_tag_is_in_the_history(repo, where):
     else:
         git("tag", "--annotate", "--message", f"use {KEY}", "v1")
     assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be"])
+@pytest.mark.parametrize("text", [KEY, "ts_live_" + "x" * 24])
+def test_a_key_in_a_utf_16_file_is_found(repo, encoding, text):
+    """PowerShell's > writes UTF-16: a zero byte beside each letter, so no key matched."""
+    path, git, _ = repo
+    (path / "notes.txt").write_bytes(f"key = {text}\n".encode(encoding))
+    git("add", "notes.txt")
+    assert check(path)[0] == 1

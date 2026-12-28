@@ -58,6 +58,8 @@ def problem():
         return ".env is not ignored by Git, so it could be committed"
     keys = configured_keys()
     for data in contents():
+        # UTF-16, which PowerShell's > writes, has a zero byte beside each letter.
+        data += data.replace(b"\0", b"") if b"\0" in data else b""
         if any(key in data for key in keys):
             return "a configured secret occurs in Git content"
         if CREDENTIAL.search(data):

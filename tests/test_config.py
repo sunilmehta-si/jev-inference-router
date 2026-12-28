@@ -157,3 +157,16 @@ def test_a_router_key_that_no_caller_can_send_is_a_configuration_mistake(env, mo
     with pytest.raises(ConfigError, match="ROUTER_API_KEY must be printable ASCII") as error:
         Settings.from_env()
     assert key not in str(error.value)
+
+
+@pytest.mark.parametrize("key", ["ключ" * 6, "g" * 24 + "\n" + "g"])
+def test_a_gateway_key_that_cannot_be_sent_is_a_configuration_mistake(env, key):
+    """`check` called it valid. /readyz then answered 500, and each question was told that the
+    model's answer could not be read, though nothing had been sent to it."""
+    live = {"ROUTER_MODE": "live", "TYPESAFE_API_KEY": "t" * 24, "ROUTER_API_KEY": "r" * 24}
+    env(**live, LLM_API_KEY=key)
+    with pytest.raises(ConfigError, match="LLM_API_KEY must be printable ASCII") as error:
+        Settings.from_env()
+    assert key not in str(error.value)
+    env(ROUTER_MODE="demo")
+    assert Settings.from_env().llm_key == key, "demo mode never sends it"

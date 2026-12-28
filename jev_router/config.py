@@ -88,6 +88,8 @@ class Settings:
         if not sendable(self.router_key):
             # Asked for in demo mode too. No caller could send it, so each would get a 401.
             yield "ROUTER_API_KEY must be printable ASCII"
+        if self.mode == "live" and not sendable(self.llm_key):
+            yield "LLM_API_KEY must be printable ASCII"
         for name, top in (("confidence_min", 1), ("needs_context_max", 1), ("relevance_min", 2)):
             if not 0 <= getattr(self, name) <= top:
                 yield f"{VARIABLES[name]} must be between 0 and {top}"

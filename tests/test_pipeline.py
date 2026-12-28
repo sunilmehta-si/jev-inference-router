@@ -153,3 +153,19 @@ async def test_the_cost_of_a_failed_call_agrees_with_the_budget(reason):
         assert (shown, counted) == (0, 0)
     else:
         assert (shown, counted) == (None, 0.5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "route"),
+    [
+        ("How do I prefix the names of my Kubernetes labels?", "local_llm"),
+        ("Why does Go suffix the package path with v2?", "local_llm"),
+        ("Fix the deployment", "clarify"),
+        ("Please (fix it)", "clarify"),
+        ("It fails again: fix them", "clarify"),
+    ],
+)
+async def test_a_word_that_only_ends_in_fix_is_no_request_to_fix_something(question, route):
+    rules = pipeline(DecisionUnavailable("timeout"), fallback="rules")
+    assert (await rules.plan(question)).route == route

@@ -70,3 +70,28 @@ def test_the_recorded_policy_is_the_analysed_policy():
     answered, wrong, _ = at_limit(LIVE["results"], LIVE["confidence_threshold"])
     assert answered == LIVE["accepted_nonclarify_count"]
     assert 1 - wrong / answered == LIVE["accepted_nonclarify_accuracy"]
+
+
+def test_a_question_without_an_answer_counts_as_a_wrong_one():
+    """A run with one failed call is written like any other, and ended here in a traceback."""
+    report = json.loads(json.dumps(LIVE))
+    first = report["results"][0]
+    keep = ("id", "expected", "duration_ms")
+    report["results"][0] = {k: first[k] for k in keep} | {"route": None, "error": "unavailable"}
+    report["qwen_results"][1] |= {"route": None, "error": "generation_or_parse_failure"}
+    right = [
+        sum(r.get(key) == r["expected"] for r in rows)
+        for rows, key in (
+            (report["results"], "route"),
+            (report["results"], "selected_route"),
+            (report["qwen_results"], "route"),
+        )
+    ]
+    page = analysis(report)
+    for name, count in zip(
+        ("Jev with the policy", "Jev's choice alone", "Local Qwen"), right, strict=True
+    ):
+        assert f"| {name} | {count}/24 |" in page
+    assert "Jev gave no decision for 1 of the 24" in page
+    assert "Jev's own choice was wrong 0 times in 23" in page, "it made no choice for the other"
+    assert "Jev gave no decision" not in analysis(LIVE)

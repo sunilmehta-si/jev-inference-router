@@ -30,10 +30,10 @@ def configured_keys():
     env = Path(".env")
     if not env.exists():
         return []
-    # Read as the router reads it, so `export`, quotes and a comment after the value are no part
-    # of the key.
-    values = dotenv_values(env)
-    return [v.encode() for n, v in values.items() if n.endswith("KEY") and len(v or "") >= 16]
+    # Read as the router reads it, so `export`, quotes, a comment after the value and the space
+    # around it are no part of the key.
+    values = {name: (value or "").strip() for name, value in dotenv_values(env).items()}
+    return [v.encode() for n, v in values.items() if n.endswith("KEY") and len(v) >= 16]
 
 
 def contents():

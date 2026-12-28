@@ -111,3 +111,11 @@ def test_a_key_in_a_utf_16_file_is_found(repo, encoding, text):
     (path / "notes.txt").write_bytes(f"key = {text}\n".encode(encoding))
     git("add", "notes.txt")
     assert check(path)[0] == 1
+
+
+@pytest.mark.parametrize("line", [f'ROUTER_API_KEY=" {KEY} "', f'ROUTER_API_KEY="{KEY}\\n"'])
+def test_the_space_that_the_router_drops_from_a_key_is_not_part_of_it_here(repo, line):
+    path, _, commit = repo
+    (path / ".env").write_text(line + "\n")
+    commit(app_py=f"key = '{KEY}'\n")
+    assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")

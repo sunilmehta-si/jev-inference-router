@@ -64,6 +64,14 @@ class Generation:
     truncated: bool = False
 
 
+def reported(usage):
+    """(prompt tokens, completion tokens), None for a number that is missing or is none: the answer
+    itself is still good."""
+    usage = usage if isinstance(usage, dict) else {}
+    counts = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    return [n if type(n) is int and n >= 0 else None for n in counts]
+
+
 def system_prompt(documents):
     if not documents:
         return SYSTEM
@@ -73,6 +81,17 @@ def system_prompt(documents):
         "Cite source filenames in brackets. If they lack the answer, say so.\n"
         + "\n\n".join(f"[{d['id']}]\n{d['text']}" for d in documents)
     )
+
+
+async def lines(response):
+    """The lines of a stream of events. The client's own reader also breaks at characters such as
+    U+2028, which may stand inside the JSON of an event."""
+    rest = ""
+    async for piece in response.aiter_text():
+        *whole, rest = (rest + piece).split("\n")
+        for line in whole:
+            yield line
+    yield rest
 
 
 class LocalGenerator:
@@ -103,12 +122,11 @@ class LocalGenerator:
         """Yields the answer's text in pieces, then one Generation with the whole of it."""
         request = self.request(question, documents, max_tokens)
         request["json"] |= {"stream": True, "stream_options": {"include_usage": True}}
-        pieces, usage, finish, done = [], {}, None, False
+        pieces, usage, finish, done = [], None, None, False
         try:
             async with self.client.stream("POST", **request) as response:
-                if response.is_error:
-                    response.raise_for_status()
-                async for line in response.aiter_lines():
+                response.raise_for_status()
+                async for line in lines(response):
                     if not line.startswith("data:"):
                         continue
                     data = line.removeprefix("data:").strip()
@@ -137,9 +155,7 @@ class LocalGenerator:
             AttributeError,
         ) as exc:
             raise failure(exc) from exc
-        yield Generation(
-            text, usage.get("prompt_tokens"), usage.get("completion_tokens"), finish == "length"
-        )
+        yield Generation(text, *reported(usage), finish == "length")
 
     def request(self, question, documents, max_tokens):
         return {
@@ -162,16 +178,12 @@ class LocalGenerator:
             response = await self.client.post(**self.request(question, documents, max_tokens))
             response.raise_for_status()
             body = response.json()
-            choice, usage = body["choices"][0], body.get("usage") or {}
+            choice = body["choices"][0]
             content = choice["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("Empty answer")
-            return Generation(
-                content,
-                usage.get("prompt_tokens"),
-                usage.get("completion_tokens"),
-                choice.get("finish_reason") == "length",
-            )
+            truncated = choice.get("finish_reason") == "length"
+            return Generation(content, *reported(body.get("usage")), truncated)
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise failure(exc) from exc
 

@@ -19,10 +19,18 @@ class Turn:
             raise HTTPException(429, refused.message, headers=wait) from None
         self.started = time.perf_counter()
         self.route, self.outcome, self.ended = "clarify", None, False
+        self.generated = False
 
     def planned(self, plan):
-        self.route = plan.route
+        self.route, self.generated = plan.route, plan.text is None
         self.fields |= plan.log_fields()
+
+    def timed_out(self, waited=True):
+        """The request's time is up. It ends before the model's own timeout, so a model that hangs
+        is counted here, when the turn `waited` for it and not for a slow reader."""
+        self.outcome = "timeout"
+        if self.generated and waited:
+            self.metrics.generation_failures.labels("timeout").inc()
 
     def end(self):
         """Gives the slot back and counts the turn, once, however the request ended."""

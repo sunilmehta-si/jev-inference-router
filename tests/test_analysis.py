@@ -70,3 +70,48 @@ def test_the_recorded_policy_is_the_analysed_policy():
     answered, wrong, _ = at_limit(LIVE["results"], LIVE["confidence_threshold"])
     assert answered == LIVE["accepted_nonclarify_count"]
     assert 1 - wrong / answered == LIVE["accepted_nonclarify_accuracy"]
+
+
+def test_a_question_without_an_answer_counts_as_a_wrong_one():
+    """A run with one failed call is written like any other, and ended here in a traceback."""
+    report = json.loads(json.dumps(LIVE))
+    first = report["results"][0]
+    keep = ("id", "expected", "duration_ms")
+    report["results"][0] = {k: first[k] for k in keep} | {"route": None, "error": "unavailable"}
+    report["qwen_results"][1] |= {"route": None, "error": "generation_or_parse_failure"}
+    right = [
+        sum(r.get(key) == r["expected"] for r in rows)
+        for rows, key in (
+            (report["results"], "route"),
+            (report["results"], "selected_route"),
+            (report["qwen_results"], "route"),
+        )
+    ]
+    page = analysis(report)
+    for name, count in zip(
+        ("Jev with the policy", "Jev's choice alone", "Local Qwen"), right, strict=True
+    ):
+        assert f"| {name} | {count}/24 |" in page
+    assert "Jev gave no decision for 1 of the 24" in page
+    assert "Jev's own choice was wrong 0 times in 23" in page, "it made no choice for the other"
+    assert "Jev gave no decision" not in analysis(LIVE)
+
+
+def test_the_words_of_the_analysis_follow_from_the_run():
+    """The date, the number of questions and "no mistake" were those of the published run whatever
+    the report held: a new run with mistakes was said to have none, beside a table that has them."""
+    report = json.loads(json.dumps(LIVE)) | {"created_utc": "2027-01-05T09:30:00+00:00"}
+    report["results"][0] |= {"selected_route": "retrieve", "route": "retrieve"}
+    vague = next(r for r in report["results"] if r["expected"] == "clarify")
+    vague["needs_context"] = 0.2
+    for rows in ("results", "qwen_results"):
+        report[rows] = report[rows][:-1]
+    assert "The intervals overlap almost entirely" in analysis(report)
+    report["rules"] = {"correct": 5}
+    page = analysis(report)
+    assert "The intervals do not all overlap." in page and "almost entirely" not in page
+    assert page.startswith("# What 23 questions can say\n")
+    assert "the run of 5 January 2027" in page and "2026" not in page
+    assert "Jev's own choice was wrong for 1 of 23 questions" in page
+    assert "No mistake" not in page and "has none to catch" not in page
+    assert "at least 0.20. The default of 0.65 does not separate the two." in page

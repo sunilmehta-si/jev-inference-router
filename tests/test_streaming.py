@@ -134,3 +134,61 @@ async def test_a_refusal_is_a_status_and_not_an_event():
     await ask(app)
     response, body = await ask(app)
     assert response.status_code == 429 and int(response.headers["retry-after"]) > 50
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
+async def test_a_model_that_hangs_counts_as_a_failure_of_the_model(path):
+    """The request's deadline ends such an answer before the model's own timeout can, so
+    router_generation_failures_total stayed at 0 and LocalModelFailing never fired."""
+
+    class Hanging(DemoGenerator):
+        async def answer(self, *args):
+            await asyncio.sleep(10)
+
+        async def stream(self, *args):
+            await asyncio.sleep(10)
+            yield "never"
+
+    class HangingJev(DemoDecider):
+        async def decide(self, *args):
+            await asyncio.sleep(10)
+
+    async def failures(decider, generator):
+        settings = Settings(request_timeout=0.05, decision_timeout=0.04)
+        app = create_app(settings, decider, generator)
+        transport = httpx.ASGITransport(app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            asked = await client.post(path, json={"question": "Explain Linux"})
+            assert "time budget" in asked.text
+            metrics = (await client.get("/metrics")).text
+        return 'router_generation_failures_total{reason="timeout"} 1.0' in metrics
+
+    assert await failures(DemoDecider(), Hanging())
+    assert not await failures(HangingJev(), DemoGenerator()), "the model was not asked"
+
+
+@pytest.mark.asyncio
+async def test_a_reader_too_slow_for_the_deadline_is_no_failure_of_the_model():
+    """The time can also run out while a piece is out with the reader. The model was quick."""
+    times = {"request_timeout": 0.1, "decision_timeout": 0.05}
+    app, _ = app_with("one ", 0.01, "two ", Generation("one two ", 1, 2), **times)
+    body = json.dumps({"question": "Explain Linux"}).encode()
+    scope = {"type": "http", "method": "POST", "path": "/api/chat/stream", "query_string": b""}
+    scope |= {"headers": [(b"content-type", b"application/json")], "asgi": {"version": "3.0"}}
+    asked, sent = iter([{"type": "http.request", "body": body}]), []
+
+    async def receive():
+        return next(asked, None) or await asyncio.sleep(10)
+
+    async def send(message):
+        sent.append(message.get("body", b""))
+        if b"one " in sent[-1]:
+            await asyncio.sleep(0.2)
+
+    await app(scope, receive, send)
+    assert b"time budget" in b"".join(sent)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://t") as client:
+        metrics = (await client.get("/metrics")).text
+    assert 'router_requests_total{outcome="timeout",route="local_llm"} 1.0' in metrics
+    assert 'router_generation_failures_total{reason="timeout"} 0.0' in metrics

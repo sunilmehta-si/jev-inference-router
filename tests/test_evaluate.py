@@ -71,7 +71,8 @@ class ReversedFails(DemoDecider):
 async def test_a_failed_reversed_call_keeps_the_decision_of_the_first(tmp_path, monkeypatch):
     """It replaced the first call's route with None, so the case counted as a failed one."""
     monkeypatch.setattr(evaluate, "JevDecider", ReversedFails)
-    monkeypatch.setattr(evaluate.Settings, "from_env", classmethod(lambda cls: Settings()))
+    settings = Settings(typesafe_key="t" * 24)
+    monkeypatch.setattr(evaluate.Settings, "from_env", classmethod(lambda cls: settings))
     report = tmp_path / "report.json"
     options = argparse.Namespace(
         mode="live", include_qwen=False, reverse_options=True, output=report
@@ -81,3 +82,23 @@ async def test_a_failed_reversed_call_keeps_the_decision_of_the_first(tmp_path, 
     assert result["jev_or_demo"]["successful_requests"] == 24
     assert result["option_order_checks"] == 0
     assert all(row["reversed_error"] == "decision_unavailable" for row in result["results"])
+
+
+@pytest.mark.parametrize(
+    ("variables", "named"),
+    [
+        ({}, "TYPESAFE_API_KEY"),
+        ({"TYPESAFE_API_KEY": "your key here"}, "TYPESAFE_API_KEY must be"),
+        ({"TYPESAFE_API_KEY": "t" * 24, "LLM_BASE_URL": "gateway:8000"}, "LLM_BASE_URL"),
+    ],
+)
+def test_a_live_run_without_its_configuration_says_what_is_missing(tmp_path, variables, named):
+    """It ended in the SDK's traceback, or in the one of ConfigError, where the router names it."""
+    blank = {"TYPESAFE_API_KEY": "", "ROUTER_API_KEY": "", "ROUTER_MODE": "demo"}
+    report = tmp_path / "report.json"
+    command = [sys.executable, ROOT / "scripts/evaluate.py", "--mode", "live", "--output", report]
+    env = os.environ | blank | variables
+    done = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert done.returncode == 1 and not report.exists()
+    assert done.stderr.startswith("Configuration: ") and named in done.stderr
+    assert "Traceback" not in done.stderr and "ROUTER_API_KEY" not in done.stderr

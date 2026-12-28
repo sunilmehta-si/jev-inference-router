@@ -9,9 +9,13 @@ groups:
         annotations:
           summary: "The router's metrics are unreachable"
       - alert: JevPaused
-        # The breaker closes again by itself, so only an outage that lasts is worth a page.
-        expr: router_jev_circuit_open == 1
-        for: 5m
+        # Only an outage that lasts is worth a page. The breaker closes when a question gets through,
+        # so where nobody asks it stays open after a short one: a question must have failed since.
+        expr: |
+          min_over_time(router_jev_circuit_open[5m]) == 1
+          and on (job, instance)
+            sum by (job, instance) (increase(router_jev_failures_total[5m])) > 0
+        for: 2m
         labels: {severity: warning}
         annotations:
           summary: "Jev has failed for five minutes; router_jev_failures_total has the reasons"

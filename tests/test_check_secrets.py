@@ -90,3 +90,32 @@ def test_the_whole_repository_is_checked_wherever_the_check_is_run(repo):
     assert check(path / "docs") == (1, "FAIL: a configured secret occurs in Git content\n")
     git("add", "--force", ".env")
     assert check(path / "docs") == (1, "FAIL: private configuration is tracked\n")
+
+
+@pytest.mark.parametrize("where", ["commit", "tag"])
+def test_a_key_in_a_commit_message_or_a_tag_is_in_the_history(repo, where):
+    """Only file contents were read, so a key pasted into a message passed as absent."""
+    path, git, _ = repo
+    if where == "commit":
+        git("commit", "--allow-empty", "--message", f"use {KEY}")
+    else:
+        git("tag", "--annotate", "--message", f"use {KEY}", "v1")
+    assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be"])
+@pytest.mark.parametrize("text", [KEY, "ts_live_" + "x" * 24])
+def test_a_key_in_a_utf_16_file_is_found(repo, encoding, text):
+    """PowerShell's > writes UTF-16: a zero byte beside each letter, so no key matched."""
+    path, git, _ = repo
+    (path / "notes.txt").write_bytes(f"key = {text}\n".encode(encoding))
+    git("add", "notes.txt")
+    assert check(path)[0] == 1
+
+
+@pytest.mark.parametrize("line", [f'ROUTER_API_KEY=" {KEY} "', f'ROUTER_API_KEY="{KEY}\\n"'])
+def test_the_space_that_the_router_drops_from_a_key_is_not_part_of_it_here(repo, line):
+    path, _, commit = repo
+    (path / ".env").write_text(line + "\n")
+    commit(app_py=f"key = '{KEY}'\n")
+    assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")

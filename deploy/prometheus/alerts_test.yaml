@@ -7,11 +7,38 @@ tests:
     input_series:
       - {series: 'router_jev_circuit_open{instance="a"}', values: "0x5 1x20"}
       - {series: 'router_jev_circuit_open{instance="b"}', values: "0x5 1x2 0x20"}
+      - {series: 'router_jev_failures_total{instance="a",reason="timeout"}', values: "0x5 5x20"}
+      - {series: 'router_jev_failures_total{instance="a",reason="circuit_open"}', values: "0x5 0+2x20"}
+      - {series: 'router_jev_failures_total{instance="b",reason="timeout"}', values: "0x5 5x22"}
     alert_rule_test:
       - eval_time: 14m
         alertname: JevPaused
         exp_alerts:
           - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "Jev has failed for five minutes; router_jev_failures_total has the reasons"
+  - name: a short outage and then no questions does not alert, though the circuit closes only when asked
+    interval: 1m
+    input_series:
+      - {series: 'router_jev_circuit_open', values: "0x5 1x60"}
+      - {series: 'router_jev_failures_total{reason="timeout"}', values: "0x5 5x60"}
+      - {series: 'router_jev_failures_total{reason="circuit_open"}', values: "0x5 3x60"}
+    alert_rule_test:
+      - {eval_time: 8m, alertname: JevPaused, exp_alerts: []}
+      - {eval_time: 11m, alertname: JevPaused, exp_alerts: []}
+      - {eval_time: 12m, alertname: JevPaused, exp_alerts: []}
+      - {eval_time: 14m, alertname: JevPaused, exp_alerts: []}
+      - {eval_time: 40m, alertname: JevPaused, exp_alerts: []}
+  - name: an outage with a question every four minutes alerts
+    interval: 1m
+    input_series:
+      - {series: 'router_jev_circuit_open', values: "0x5 1x60"}
+      - {series: 'router_jev_failures_total{reason="timeout"}', values: "0x5 5x3 6x3 7x3 8x3 9x3"}
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: JevPaused
+        exp_alerts:
+          - exp_labels: {severity: warning}
             exp_annotations:
               summary: "Jev has failed for five minutes; router_jev_failures_total has the reasons"
   - name: a refused key alerts at once, other failures do not

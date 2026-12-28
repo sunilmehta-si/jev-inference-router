@@ -146,3 +146,44 @@ def test_a_typesafe_key_that_the_sdk_refuses_is_a_configuration_mistake(env, key
         AsyncTypeSafeClient(api_key=key)  # the SDK's own rule, and no stricter one
     env(ROUTER_MODE="demo")
     assert Settings.from_env().typesafe_key == key, "demo mode never sends it"
+
+
+@pytest.mark.parametrize("mode", ["demo", "live"])
+@pytest.mark.parametrize("key", ["ключ" * 6, "clé" * 8, "r" * 24 + "\udcff", "r" * 24 + "\n" + "r"])
+def test_a_router_key_that_no_caller_can_send_is_a_configuration_mistake(env, mode, key):
+    """`check` called it valid, and every caller with the right key then got a 401: a header is
+    read as Latin-1, so the UTF-8 bytes of the key were compared with something else."""
+    env(ROUTER_MODE=mode, TYPESAFE_API_KEY="t" * 24, ROUTER_API_KEY=key)
+    with pytest.raises(ConfigError, match="ROUTER_API_KEY must be printable ASCII") as error:
+        Settings.from_env()
+    assert key not in str(error.value)
+
+
+@pytest.mark.parametrize("key", ["ключ" * 6, "g" * 24 + "\n" + "g"])
+def test_a_gateway_key_that_cannot_be_sent_is_a_configuration_mistake(env, key):
+    """`check` called it valid. /readyz then answered 500, and each question was told that the
+    model's answer could not be read, though nothing had been sent to it."""
+    live = {"ROUTER_MODE": "live", "TYPESAFE_API_KEY": "t" * 24, "ROUTER_API_KEY": "r" * 24}
+    env(**live, LLM_API_KEY=key)
+    with pytest.raises(ConfigError, match="LLM_API_KEY must be printable ASCII") as error:
+        Settings.from_env()
+    assert key not in str(error.value)
+    env(ROUTER_MODE="demo")
+    assert Settings.from_env().llm_key == key, "demo mode never sends it"
+
+
+@pytest.mark.parametrize(
+    "url", ["http://10.0.0.300:8000/v1", "http://gate\x01way/v1", "http://☃.example/v1"]
+)
+def test_a_gateway_address_that_the_client_refuses_is_a_configuration_mistake(env, url):
+    """The client's error for these is not one of its request errors, so it was not caught:
+    /readyz and every question were a 500."""
+    env(LLM_BASE_URL=url)
+    with pytest.raises(ConfigError, match="LLM_BASE_URL must be an http:// or https://"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("url", ["http://my_gateway:8000/v1", "http://bücher.example/v1"])
+def test_a_gateway_address_that_the_client_takes_is_fine(env, url):
+    env(LLM_BASE_URL=url)
+    assert Settings.from_env().llm_url == url

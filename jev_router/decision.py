@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 
 from pydantic import ValidationError
@@ -178,11 +179,10 @@ def rule_route(question):
         )
     ):
         return "retrieve"
-    if any(
+    # "Prefix the" and "suffix the" ask for no repair.
+    if re.search(r"\bfix (it|the)", text) or any(
         w in text
         for w in (
-            "fix it",
-            "fix the",
             "restart",
             "delete",
             "deploy it",

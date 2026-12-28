@@ -86,6 +86,12 @@ def create_app(settings=None, decider=None, generator=None):
     # Starlette's own: an unknown path or method under /v1 is answered in OpenAI's shape too.
     @app.exception_handler(StarletteHTTPException)
     async def refused(request, exc):
+        if exc.status_code == 400:
+            # Only FastAPI raises one, for a body it could not read as JSON for another reason than
+            # its syntax, such as Latin-1 text: the same mistake, with the same answer.
+            unread = {"type": "json_invalid", "loc": ("body", 0), "msg": "JSON decode error"}
+            unread |= {"input": {}, "ctx": {"error": "The body cannot be decoded"}}
+            return await invalid(request, RequestValidationError([unread]))
         if request.url.path.startswith("/v1/"):
             return openai_api.error(exc.status_code, exc.detail, exc.headers)
         return await http_exception_handler(request, exc)
@@ -165,7 +171,7 @@ def create_app(settings=None, decider=None, generator=None):
             turn.outcome = "client_gone"
             return None
         except TimeoutError:
-            turn.outcome = "timeout"
+            turn.timed_out()
             raise HTTPException(504, TOO_SLOW) from None
         finally:
             turn.end()

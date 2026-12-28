@@ -6,6 +6,8 @@ python scripts/analyze.py --write    update evaluations/analysis.md"""
 import argparse
 import json
 import math
+from datetime import datetime
+from operator import eq
 from pathlib import Path
 
 EVALUATIONS = Path(__file__).resolve().parents[1] / "evaluations"
@@ -59,16 +61,20 @@ def percent(value):
 def analysis(report):
     rows = report["results"]
     expected = [r["expected"] for r in rows]
+    # A failed call has no route and no numbers: a wrong answer above, and nothing to weigh below.
+    decided = [r for r in rows if r["route"] is not None]
     systems = {
         "Jev with the policy": [r["route"] for r in rows],
-        "Jev's choice alone": [r["selected_route"] for r in rows],
+        "Jev's choice alone": [r.get("selected_route") for r in rows],
         "Local Qwen": [r["route"] for r in report["qwen_results"]],
     }
-    total = len(rows)
+    made = datetime.fromisoformat(report["created_utc"])
+    total, given = len(rows), len(decided)
     out = [
-        "# What 24 questions can say",
+        f"# What {total} questions can say",
         "",
-        "Made by `scripts/analyze.py` from `live-results.json`, the run of 6 October 2026. "
+        "Made by `scripts/analyze.py` from `live-results.json`, "
+        f"the run of {made.day} {made:%B %Y}. "
         "It calls no model.",
         "",
         "## The scores and their range",
@@ -76,18 +82,31 @@ def analysis(report):
         "| System | Right | 95% interval |",
         "|---|---:|---:|",
     ]
-    scores = {name: sum(map(str.__eq__, routes, expected)) for name, routes in systems.items()}
+    scores = {name: sum(map(eq, routes, expected)) for name, routes in systems.items()}
     scores["Keyword rules"] = report["rules"]["correct"]
-    for name, right in scores.items():
-        low, high = wilson(right, total)
+    lows, highs = zip(*(wilson(right, total) for right in scores.values()), strict=True)
+    for (name, right), low, high in zip(scores.items(), lows, highs, strict=True):
         out.append(f"| {name} | {right}/{total} | {percent(low)} to {percent(high)} |")
+    ranking = (
+        "The intervals overlap almost entirely: the suite does not rank these systems."
+        if max(lows) <= min(highs)
+        else "The intervals do not all overlap."
+    )
     only_jev, only_qwen, p = paired(systems["Jev with the policy"], systems["Local Qwen"], expected)
     out += [
         "",
-        "The intervals overlap almost entirely: the suite does not rank these systems. Question "
-        f"by question, Jev with the policy got {only_jev} right that Qwen got wrong, and Qwen "
-        f"{only_qwen} that Jev got wrong (exact McNemar p = {p:.2f}).",
+        f"{ranking} Question by question, Jev with the policy got {only_jev} right "
+        f"that Qwen got wrong, and Qwen {only_qwen} that "
+        f"Jev got wrong (exact McNemar p = {p:.2f}).",
         "",
+    ]
+    if given < total:
+        out += [
+            f"Jev gave no decision for {total - given} of the {total} questions. That "
+            "counts as wrong above and is left out below.",
+            "",
+        ]
+    out += [
         "## The confidence limit",
         "",
         "The policy turns a decision below the limit into a clarification. What other limits "
@@ -99,25 +118,36 @@ def analysis(report):
         "|---:|---:|---:|---:|",
     ]
     for limit in LIMITS:
-        answered, wrong, in_vain = at_limit(rows, limit)
+        answered, wrong, in_vain = at_limit(decided, limit)
         mark = " (the default)" if limit == report["confidence_threshold"] else ""
         out.append(f"| {limit:.2f}{mark} | {answered} | {wrong} | {in_vain} |")
-    mistakes = total - scores["Jev's choice alone"]
-    clear = [r["needs_context"] for r in rows if r["expected"] != "clarify"]
-    vague = [r["needs_context"] for r in rows if r["expected"] == "clarify"]
-    out += [
-        "",
-        f"Jev's own choice was wrong {mistakes} times in {total}, so here the limit could only "
+    mistakes = given - scores["Jev's choice alone"]
+    clear = [r["needs_context"] for r in decided if r["expected"] != "clarify"]
+    vague = [r["needs_context"] for r in decided if r["expected"] == "clarify"]
+    choice = (
+        f"Jev's own choice was wrong for {mistakes} of {given} questions. The table shows how many "
+        "of those answers each limit would have stopped, and how many right ones with them."
+        if mistakes
+        else f"Jev's own choice was wrong 0 times in {given}, so here the limit could only "
         "cost: it stopped right answers and no wrong one. That is not a reason to lower it. "
         "A limit earns its place on mistakes, and this suite has none to catch. No mistake in "
-        f"{total} questions is still compatible with an error rate of up to "
-        f"{percent(most_wrong(total))}.",
+        f"{given} questions is still compatible with an error rate of up to "
+        f"{percent(most_wrong(given))}."
+    )
+    separation = (
+        "Any limit between the two separates them, so the default of 0.65 is in the gap and the "
+        "suite cannot say where in it is best."
+        if max(clear) < 0.65 <= min(vague)
+        else "The default of 0.65 does not separate the two."
+    )
+    out += [
+        "",
+        choice,
         "",
         "## The missing-context limit",
         "",
         f"Questions that could be answered got at most {max(clear):.2f}, and questions that "
-        f"lacked context at least {min(vague):.2f}. Any limit between the two separates them, "
-        "so the default of 0.65 is in the gap and the suite cannot say where in it is best.",
+        f"lacked context at least {min(vague):.2f}. {separation}",
         "",
         "## What would say more",
         "",

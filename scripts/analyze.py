@@ -12,6 +12,7 @@ from pathlib import Path
 
 EVALUATIONS = Path(__file__).resolve().parents[1] / "evaluations"
 LIMITS = (0.0, 0.5, 0.6, 0.65, 0.7, 0.8, 0.9, 0.96)
+DEFAULT_LIMIT = 0.65
 
 
 def wilson(right, total, z=1.96):
@@ -133,9 +134,10 @@ def analysis(report):
         "| Confidence limit | Answered | Wrong route | Clarified although answerable |",
         "|---:|---:|---:|---:|",
     ]
-    for limit in LIMITS:
+    marks = {report["confidence_threshold"]: " (this run)", DEFAULT_LIMIT: " (the default)"}
+    for limit in sorted({*LIMITS, *marks}):
         answered, wrong, in_vain = at_limit(decided, limit)
-        mark = " (the default)" if limit == report["confidence_threshold"] else ""
+        mark = marks.get(limit, "")
         out.append(f"| {limit:.2f}{mark} | {answered} | {wrong} | {in_vain} |")
     mistakes = given - scores["Jev's choice alone"]
     clear = [r["needs_context"] for r in decided if r["expected"] != "clarify"]

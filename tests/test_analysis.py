@@ -144,3 +144,13 @@ def test_a_run_without_the_qwen_comparison_is_analysed_without_it():
     assert "Qwen" not in page and "McNemar" not in page
     assert "| Jev with the policy | 22/24 |" in page and "| Keyword rules | 22/24 |" in page
     assert "the suite does not rank these systems.\n\n## The confidence limit" in page
+
+
+def test_a_limit_set_for_the_run_is_not_called_the_default():
+    """The row of ROUTE_CONFIDENCE_MIN was marked as the default, whatever it was set to, and a
+    limit between two rows had no row."""
+    report = json.loads(json.dumps(LIVE)) | {"confidence_threshold": 0.75}
+    page = analysis(report)
+    assert "| 0.65 (the default) | 14 |" in page and page.count("(the default)") == 1
+    assert "| 0.70 | 14 |" in page and "| 0.75 (this run) | 14 |" in page
+    assert "(this run)" not in analysis(LIVE)

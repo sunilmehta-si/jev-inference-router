@@ -39,6 +39,14 @@ def paired(first, second, expected):
     return only_first, only_second, p
 
 
+def has_document(row, relevance_min=1.2):
+    """Whether the policy had a document to answer from. A report older than 0.3.0 does not say."""
+    relevance = row.get("relevance")
+    if row["selected_route"] != "retrieve" or relevance is None:
+        return True
+    return any(score >= relevance_min for score in relevance.values())
+
+
 def at_limit(rows, confidence_min, needs_context_max=0.65):
     """The policy with another confidence limit: (answered, of those wrong, clarified in vain)."""
     answered = [
@@ -47,6 +55,7 @@ def at_limit(rows, confidence_min, needs_context_max=0.65):
         if r["confidence"] >= confidence_min
         and r["needs_context"] < needs_context_max
         and r["selected_route"] != "clarify"
+        and has_document(r)
     ]
     wrong = sum(r["selected_route"] != r["expected"] for r in answered)
     due = sum(r["expected"] != "clarify" for r in rows)
@@ -106,13 +115,18 @@ def analysis(report):
             "counts as wrong above and is left out below.",
             "",
         ]
+    basis = (
+        "with the same recorded decisions and relevance scores:"
+        if all("relevance" in r for r in decided)
+        else "with the same recorded decisions, if the search also had a relevant "
+        "document for each project question (this report does not hold the relevance scores; "
+        "a new one does):"
+    )
     out += [
         "## The confidence limit",
         "",
         "The policy turns a decision below the limit into a clarification. What other limits "
-        "would have done with the same recorded decisions, if the search also had a relevant "
-        "document for each project question (this report does not hold the relevance scores; "
-        "a new one does):",
+        f"would have done {basis}",
         "",
         "| Confidence limit | Answered | Wrong route | Clarified although answerable |",
         "|---:|---:|---:|---:|",

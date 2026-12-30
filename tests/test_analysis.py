@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from jev_router.policy import Policy
 from scripts.analyze import EVALUATIONS, analysis, at_limit, most_wrong, paired, wilson
 
 LIVE = json.loads((EVALUATIONS / "live-results.json").read_text())
@@ -115,3 +116,22 @@ def test_the_words_of_the_analysis_follow_from_the_run():
     assert "Jev's own choice was wrong for 1 of 23 questions" in page
     assert "No mistake" not in page and "has none to catch" not in page
     assert "at least 0.20. The default of 0.65 does not separate the two." in page
+
+
+def test_the_relevance_scores_of_a_new_report_are_used():
+    """Every report since 0.3.0 has them, and the page said "this report does not hold the relevance
+    scores". It counted a question as answered that the policy had clarified for want of a
+    document."""
+    report = json.loads(json.dumps(LIVE))
+    for r in report["results"]:
+        r["relevance"] = {"setup.md": 1.9, "routing.md": 0.1}
+    assert "| 0.65 (the default) | 14 | 0 | 2 |" in analysis(report)
+    lost = next(r for r in report["results"] if r["route"] == "retrieve")
+    lost["relevance"] = {"setup.md": Policy.relevance_min - 0.01, "routing.md": 0.1}
+    lost["route"] = "clarify"
+    page = analysis(report)
+    assert "| 0.65 (the default) | 13 | 0 | 3 |" in page
+    assert "does not hold the relevance" not in page
+    assert "with the same recorded decisions and relevance scores:" in page
+    lost["relevance"]["setup.md"] = Policy.relevance_min
+    assert "| 0.65 (the default) | 14 | 0 | 2 |" in analysis(report)

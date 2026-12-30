@@ -7,6 +7,8 @@ import pytest
 
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable, JevDecider
+from jev_router.guards import Breaker
+from jev_router.metrics import Metrics
 from jev_router.pricing import cost_usd
 
 
@@ -148,6 +150,7 @@ def stall(request):
         (lambda r: httpx2.Response(401, json={"error": "key secret"}), "auth"),
         (lambda r: httpx2.Response(403), "auth"),
         (lambda r: httpx2.Response(429), "rate_limited"),
+        (lambda r: httpx2.Response(408, text="secret stack"), "timeout"),
         (lambda r: httpx2.Response(500, text="secret stack"), "upstream_error"),
         (lambda r: httpx2.Response(422, json={"error": "secret"}), "rejected"),
         (lambda r: httpx2.Response(200, text="not json"), "invalid_response"),
@@ -176,3 +179,18 @@ async def test_every_jev_failure_has_a_reason_and_keeps_the_details_out(network,
     assert failure.value.reason == reason and reason in DecisionUnavailable.REASONS
     assert "secret" not in str(failure.value)
     await decider.close()
+
+
+@pytest.mark.asyncio
+async def test_an_outage_of_408s_opens_the_circuit():
+    """Each was `rejected`, a failure about one question, and closed the circuit again."""
+    decider, calls = upstream(*[httpx2.Response(408, headers={"retry-after-ms": "0"})] * 20)
+    breaker = Breaker(decider, Metrics(), failures=2)
+    reasons = []
+    for _ in range(3):
+        with pytest.raises(DecisionUnavailable) as failure:
+            await breaker.decide("Explain Linux", [])
+        reasons.append(failure.value.reason)
+    assert reasons == ["timeout", "timeout", "circuit_open"]
+    assert len(calls) == 4, "the SDK tries each of the two questions twice"
+    await breaker.close()

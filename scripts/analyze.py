@@ -12,6 +12,7 @@ from pathlib import Path
 
 EVALUATIONS = Path(__file__).resolve().parents[1] / "evaluations"
 LIMITS = (0.0, 0.5, 0.6, 0.65, 0.7, 0.8, 0.9, 0.96)
+DEFAULT_LIMIT = 0.65
 
 
 def wilson(right, total, z=1.96):
@@ -39,6 +40,14 @@ def paired(first, second, expected):
     return only_first, only_second, p
 
 
+def has_document(row, relevance_min=1.2):
+    """Whether the policy had a document to answer from. A report older than 0.3.0 does not say."""
+    relevance = row.get("relevance")
+    if row["selected_route"] != "retrieve" or relevance is None:
+        return True
+    return any(score >= relevance_min for score in relevance.values())
+
+
 def at_limit(rows, confidence_min, needs_context_max=0.65):
     """The policy with another confidence limit: (answered, of those wrong, clarified in vain)."""
     answered = [
@@ -47,6 +56,7 @@ def at_limit(rows, confidence_min, needs_context_max=0.65):
         if r["confidence"] >= confidence_min
         and r["needs_context"] < needs_context_max
         and r["selected_route"] != "clarify"
+        and has_document(r)
     ]
     wrong = sum(r["selected_route"] != r["expected"] for r in answered)
     due = sum(r["expected"] != "clarify" for r in rows)
@@ -66,8 +76,9 @@ def analysis(report):
     systems = {
         "Jev with the policy": [r["route"] for r in rows],
         "Jev's choice alone": [r.get("selected_route") for r in rows],
-        "Local Qwen": [r["route"] for r in report["qwen_results"]],
     }
+    if "qwen_results" in report:  # Only a run with --include-qwen has them.
+        systems["Local Qwen"] = [r["route"] for r in report["qwen_results"]]
     made = datetime.fromisoformat(report["created_utc"])
     total, given = len(rows), len(decided)
     out = [
@@ -92,34 +103,41 @@ def analysis(report):
         if max(lows) <= min(highs)
         else "The intervals do not all overlap."
     )
-    only_jev, only_qwen, p = paired(systems["Jev with the policy"], systems["Local Qwen"], expected)
-    out += [
-        "",
-        f"{ranking} Question by question, Jev with the policy got {only_jev} right "
-        f"that Qwen got wrong, and Qwen {only_qwen} that "
-        f"Jev got wrong (exact McNemar p = {p:.2f}).",
-        "",
-    ]
+    if "Local Qwen" in systems:
+        jev, qwen = systems["Jev with the policy"], systems["Local Qwen"]
+        only_jev, only_qwen, p = paired(jev, qwen, expected)
+        ranking += (
+            f" Question by question, Jev with the policy got {only_jev} right "
+            f"that Qwen got wrong, and Qwen {only_qwen} that "
+            f"Jev got wrong (exact McNemar p = {p:.2f})."
+        )
+    out += ["", ranking, ""]
     if given < total:
         out += [
             f"Jev gave no decision for {total - given} of the {total} questions. That "
             "counts as wrong above and is left out below.",
             "",
         ]
+    basis = (
+        "with the same recorded decisions and relevance scores:"
+        if all("relevance" in r for r in decided)
+        else "with the same recorded decisions, if the search also had a relevant "
+        "document for each project question (this report does not hold the relevance scores; "
+        "a new one does):"
+    )
     out += [
         "## The confidence limit",
         "",
         "The policy turns a decision below the limit into a clarification. What other limits "
-        "would have done with the same recorded decisions, if the search also had a relevant "
-        "document for each project question (this report does not hold the relevance scores; "
-        "a new one does):",
+        f"would have done {basis}",
         "",
         "| Confidence limit | Answered | Wrong route | Clarified although answerable |",
         "|---:|---:|---:|---:|",
     ]
-    for limit in LIMITS:
+    marks = {report["confidence_threshold"]: " (this run)", DEFAULT_LIMIT: " (the default)"}
+    for limit in sorted({*LIMITS, *marks}):
         answered, wrong, in_vain = at_limit(decided, limit)
-        mark = " (the default)" if limit == report["confidence_threshold"] else ""
+        mark = marks.get(limit, "")
         out.append(f"| {limit:.2f}{mark} | {answered} | {wrong} | {in_vain} |")
     mistakes = given - scores["Jev's choice alone"]
     clear = [r["needs_context"] for r in decided if r["expected"] != "clarify"]

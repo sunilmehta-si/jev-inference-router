@@ -15,11 +15,12 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError
 
-from .models import ChatRequest
+from .models import ChatRequest, OutputTokens
 
 MODEL = "jev-router"
 
@@ -33,6 +34,18 @@ class Message(BaseModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
     # A string, or a list of parts as newer clients send it; only text parts can be routed.
     content: str | list[TextPart]
+
+    @field_validator("content", mode="wrap")
+    @classmethod
+    def only_text(cls, content, validate):
+        """One error for the field: a union has one for each of its types, and the first is for the
+        string, also when the caller sent a list."""
+        try:
+            return validate(content)
+        except ValidationError:
+            raise PydanticCustomError(
+                "not_text", "Input should be text or a list of text parts"
+            ) from None
 
     @property
     def text(self):
@@ -50,7 +63,8 @@ class CompletionRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     model: Literal["jev-router"]
     messages: list[Message] = Field(min_length=1)
-    max_tokens: int = Field(
+    # Its range is checked here, where the error names the one of the two that was sent.
+    max_tokens: OutputTokens = Field(
         default=ChatRequest.model_fields["max_tokens"].default,
         validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
@@ -77,10 +91,10 @@ class CompletionRequest(BaseModel):
             self.question  # noqa: B018 - the limits of the question are checked here
         except ValidationError as invalid:
             # The caller sent no `question`: name the field they did send.
-            first = invalid.errors()[0]
-            field = {"question": "messages.0.content"}.get(first["loc"][0], first["loc"][0])
             raise PydanticCustomError(
-                "invalid_question", "{field}: {message}", {"field": field, "message": first["msg"]}
+                "invalid_question",
+                "messages.0.content: {message}",
+                {"message": invalid.errors()[0]["msg"]},
             ) from None
         return self
 

@@ -92,8 +92,12 @@ class Cache(Guard):
             call.add_done_callback(lambda done: self.decided(key, done))
             return await asyncio.shield(call)
         self.metrics.cache.labels("hit").inc()
+        joined = time.perf_counter()
         decision = await asyncio.shield(call)
-        return decision.model_copy(update={"cached": True, "input_tokens": 0})
+        waited = (time.perf_counter() - joined) * 1000
+        return decision.model_copy(
+            update={"cached": True, "input_tokens": 0, "duration_ms": waited}
+        )
 
     def decided(self, key, call):
         del self.deciding[key]

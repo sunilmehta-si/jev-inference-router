@@ -97,6 +97,10 @@ class DecisionUnavailable(Exception):
 def failure_reason(exc):
     """The reason for an exception, the most specific first: the SDK's timeout is also its
     connection error, and its validation error is also its API error."""
+    # A 408 is Jev giving up on a call it had begun. The SDK has no class for it and tries again,
+    # as it does for a server error; the same status from the local model is a timeout too.
+    if getattr(exc, "status", None) == 408:
+        return "timeout"
     for kinds, reason in (
         ((TypeSafeAuthenticationError, TypeSafePermissionDeniedError), "auth"),
         (TypeSafeRateLimitError, "rate_limited"),

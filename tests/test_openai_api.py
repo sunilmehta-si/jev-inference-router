@@ -198,6 +198,25 @@ async def test_a_part_that_is_not_text_is_refused():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "content",
+    [
+        [{"type": "image_url", "image_url": {"url": "data:,"}}],
+        [{"type": "text", "text": "What is this?"}, {"type": "input_audio", "input_audio": {}}],
+        [{"type": "text"}],
+        None,
+        7,
+    ],
+)
+async def test_content_that_is_no_text_is_refused_as_what_the_caller_sent(content):
+    """The error for a list with an image was "messages.0.content.str: Input should be a valid
+    string": no such field exists, and a list of text parts would have been right."""
+    response, _ = await ask_with(content)
+    message = "messages.0.content: Input should be text or a list of text parts"
+    assert (response.status_code, response.json()["error"]["message"]) == (400, message)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "content, max_tokens, message",
     [
         ("   ", 192, "messages.0.content: Value error, Question cannot be blank"),
@@ -215,6 +234,22 @@ async def test_an_invalid_question_names_the_field_the_caller_sent(content, max_
         )
     assert response.status_code == 400
     assert response.json()["error"]["message"] == message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["max_tokens", "max_completion_tokens"])
+@pytest.mark.parametrize(
+    ("limit", "message"),
+    [
+        (8, "Input should be greater than or equal to 16"),
+        (513, "Input should be less than or equal to 512"),
+    ],
+)
+async def test_a_limit_out_of_range_is_named_as_the_caller_named_it(field, limit, message):
+    """`max_completion_tokens: 8` was refused as `max_tokens`, which the caller had not sent."""
+    response = await complete(Generation("never"), **{field: limit})
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == f"{field}: {message}"
 
 
 @pytest.mark.asyncio

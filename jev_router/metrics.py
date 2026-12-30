@@ -53,7 +53,9 @@ class Metrics:
         )
         self.decision_latency = self.histogram("router_decision_seconds", "Decision latency")
         self.decision_failures = self.counter(
-            "router_jev_failures_total", "Jev calls without a usable decision", ["reason"]
+            "router_jev_failures_total",
+            "Questions without a decision from Jev, asked or not",
+            ["reason"],
         )
         for reason in DecisionUnavailable.REASONS:
             self.decision_failures.labels(reason)

@@ -114,6 +114,23 @@ async def test_a_question_asked_again_while_jev_decides_it_waits_for_the_same_ca
 
 
 @pytest.mark.asyncio
+async def test_a_question_that_joins_a_call_waited_only_since_it_was_asked():
+    """It was given the duration of the whole call, so its decision_ms was above its total_ms."""
+
+    class Slow(Decider):
+        async def decide(self, *args):
+            await asyncio.sleep(0.3)
+            return decision(duration_ms=300)
+
+    cache = Cache(Slow(None), Metrics())
+    first = asyncio.create_task(cache.decide("Explain Linux", []))
+    await asyncio.sleep(0.2)
+    joined = await cache.decide("Explain Linux", [])
+    assert (await first).duration_ms == 300
+    assert joined.cached and 0 < joined.duration_ms < 200
+
+
+@pytest.mark.asyncio
 async def test_a_call_whose_caller_left_is_still_remembered():
     release = asyncio.Event()
 

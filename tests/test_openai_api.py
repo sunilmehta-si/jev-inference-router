@@ -218,6 +218,22 @@ async def test_an_invalid_question_names_the_field_the_caller_sent(content, max_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["max_tokens", "max_completion_tokens"])
+@pytest.mark.parametrize(
+    ("limit", "message"),
+    [
+        (8, "Input should be greater than or equal to 16"),
+        (513, "Input should be less than or equal to 512"),
+    ],
+)
+async def test_a_limit_out_of_range_is_named_as_the_caller_named_it(field, limit, message):
+    """`max_completion_tokens: 8` was refused as `max_tokens`, which the caller had not sent."""
+    response = await complete(Generation("never"), **{field: limit})
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == f"{field}: {message}"
+
+
+@pytest.mark.asyncio
 async def test_a_body_that_is_not_json_is_named_as_such():
     app = create_app(LIVE, DemoDecider(), DemoGenerator())
     transport = httpx.ASGITransport(app)

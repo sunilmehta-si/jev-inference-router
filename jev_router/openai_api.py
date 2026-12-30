@@ -19,7 +19,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from .models import ChatRequest
+from .models import ChatRequest, OutputTokens
 
 MODEL = "jev-router"
 
@@ -50,7 +50,8 @@ class CompletionRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     model: Literal["jev-router"]
     messages: list[Message] = Field(min_length=1)
-    max_tokens: int = Field(
+    # Its range is checked here, where the error names the one of the two that was sent.
+    max_tokens: OutputTokens = Field(
         default=ChatRequest.model_fields["max_tokens"].default,
         validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
@@ -77,10 +78,10 @@ class CompletionRequest(BaseModel):
             self.question  # noqa: B018 - the limits of the question are checked here
         except ValidationError as invalid:
             # The caller sent no `question`: name the field they did send.
-            first = invalid.errors()[0]
-            field = {"question": "messages.0.content"}.get(first["loc"][0], first["loc"][0])
             raise PydanticCustomError(
-                "invalid_question", "{field}: {message}", {"field": field, "message": first["msg"]}
+                "invalid_question",
+                "messages.0.content: {message}",
+                {"message": invalid.errors()[0]["msg"]},
             ) from None
         return self
 

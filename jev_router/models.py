@@ -1,16 +1,17 @@
 import math
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MAX_QUESTION = 4000
 MAX_OUTPUT_TOKENS = 512
+OutputTokens = Annotated[int, Field(ge=16, le=MAX_OUTPUT_TOKENS)]
 
 
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
-    max_tokens: int = Field(default=192, ge=16, le=MAX_OUTPUT_TOKENS)
+    max_tokens: OutputTokens = 192
 
     @field_validator("question")
     @classmethod

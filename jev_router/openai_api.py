@@ -15,6 +15,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError
@@ -33,6 +34,18 @@ class Message(BaseModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
     # A string, or a list of parts as newer clients send it; only text parts can be routed.
     content: str | list[TextPart]
+
+    @field_validator("content", mode="wrap")
+    @classmethod
+    def only_text(cls, content, validate):
+        """One error for the field: a union has one for each of its types, and the first is for the
+        string, also when the caller sent a list."""
+        try:
+            return validate(content)
+        except ValidationError:
+            raise PydanticCustomError(
+                "not_text", "Input should be text or a list of text parts"
+            ) from None
 
     @property
     def text(self):

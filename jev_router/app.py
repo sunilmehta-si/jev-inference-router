@@ -21,7 +21,13 @@ from .generation import DemoGenerator, GenerationUnavailable, LocalGenerator
 from .guards import guarded
 from .limits import Limits
 from .metrics import Metrics
-from .models import MAX_OUTPUT_TOKENS, ChatRequest, ChatResponse, ErrorResponse
+from .models import (
+    MAX_OUTPUT_TOKENS,
+    ChatRequest,
+    ChatResponse,
+    ErrorResponse,
+    OpenAIErrorResponse,
+)
 from .pipeline import Pipeline
 from .streaming import TOO_SLOW, TurnResponse, events, json_lines
 from .turn import Turn
@@ -208,7 +214,17 @@ def create_app(settings=None, decider=None, generator=None):
         }
         return {"object": "list", "data": [model]}
 
-    @app.post("/v1/chat/completions", dependencies=[Depends(authenticate)])
+    # Described as "4XX", FastAPI adds no 422 of its own, which this API never answers.
+    openai_errors = {
+        status: {"model": OpenAIErrorResponse, "description": description}
+        for status, description in (("4XX", "Refused"), ("5XX", "No answer"))
+    }
+
+    @app.post(
+        "/v1/chat/completions",
+        dependencies=[Depends(authenticate)],
+        responses=openai_errors,
+    )
     async def chat_completions(payload: openai_api.CompletionRequest, request: Request):
         """The OpenAI chat API, for one user message at a time."""
         request_id = request.state.request_id

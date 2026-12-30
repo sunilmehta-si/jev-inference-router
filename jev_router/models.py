@@ -88,3 +88,14 @@ class ChatResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+class OpenAIError(BaseModel):
+    message: str
+    type: Literal["invalid_request_error", "router_error"]
+    param: None
+    code: None
+
+
+class OpenAIErrorResponse(BaseModel):
+    error: OpenAIError

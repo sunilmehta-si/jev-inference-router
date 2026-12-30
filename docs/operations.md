@@ -34,7 +34,7 @@ probabilities are shown. `router_jev_failures_total` has the reason:
 |---|---|
 | `auth` | The key was not accepted |
 | `rate_limited` | Jev asked to slow down |
-| `timeout` | No decision within `DECISION_TIMEOUT_SECONDS` |
+| `timeout` | No decision within `DECISION_TIMEOUT_SECONDS`, or Jev itself gave up on the call (408) |
 | `unreachable` | No connection |
 | `upstream_error` | Jev answered with a server error |
 | `rejected` | Jev did not accept the request |

@@ -18,6 +18,7 @@
 | 413 | The body is over 16 KiB; a declared size is refused before it is read |
 | 422 | The question is blank or over 4000 characters, or `max_tokens` is not 16 to 512 |
 | 429 | Too many questions this minute, or at once. `Retry-After` says when there is room |
+| 500 | A mistake in the router itself; the server's log has the traceback |
 | 503 | The local model gave no answer; the text says why |
 | 504 | The answer took longer than `REQUEST_TIMEOUT_SECONDS` |
 

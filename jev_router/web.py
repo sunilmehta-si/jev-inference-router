@@ -41,6 +41,14 @@ def docs_page(title):
     return page
 
 
+def refusal(scope, status, detail, headers=None):
+    """An error for a caller that no route has answered, in the shape of the API it called."""
+    if scope["path"].startswith("/v1/"):
+        # An OpenAI client reads the reason from `error`, as for every other refusal there.
+        return openai_api.error(status, detail, headers)
+    return JSONResponse({"detail": detail}, status, headers=headers)
+
+
 class BodyLimit:
     """Reads a POST body before the application sees the request: at most `limit` bytes of it,
     and all of it within `timeout` seconds, so a slow sender cannot hold a connection open."""
@@ -52,12 +60,7 @@ class BodyLimit:
         self.rejected.labels("body").inc()
         # The rest of the body is never read, so the connection cannot carry another request.
         close = {"Connection": "close"}
-        if scope["path"].startswith("/v1/"):
-            # An OpenAI client reads the reason from `error`, as for every other refusal there.
-            answer = openai_api.error(status, detail, close)
-        else:
-            answer = JSONResponse({"detail": detail}, status, headers=close)
-        await answer(scope, receive, send)
+        await refusal(scope, status, detail, close)(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
@@ -89,6 +92,30 @@ class BodyLimit:
             return await receive()
 
         await self.app(scope, replay, send)
+
+
+class Unexpected:
+    """Answers when the router itself has a mistake. The framework's own 500 is written outside
+    every middleware here, so it had no headers, no request ID, and no status in the log. The
+    exception goes on to the server, which logs its traceback."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        started = False
+
+        async def watched(message):
+            nonlocal started
+            started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, watched)
+        except Exception:
+            if scope["type"] == "http" and not started:
+                await refusal(scope, 500, "The router failed to answer")(scope, receive, send)
+            raise
 
 
 class SecurityHeaders:

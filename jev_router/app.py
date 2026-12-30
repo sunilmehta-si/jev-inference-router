@@ -25,7 +25,7 @@ from .models import MAX_OUTPUT_TOKENS, ChatRequest, ChatResponse, ErrorResponse
 from .pipeline import Pipeline
 from .streaming import TOO_SLOW, TurnResponse, events, json_lines
 from .turn import Turn
-from .web import BodyLimit, ClientGone, SecurityHeaders, docs_page, while_connected
+from .web import BodyLimit, ClientGone, SecurityHeaders, Unexpected, docs_page, while_connected
 
 
 def create_app(settings=None, decider=None, generator=None):
@@ -53,6 +53,7 @@ def create_app(settings=None, decider=None, generator=None):
         redoc_url=None,
     )
     app.add_middleware(BodyLimit, rejected=metrics.rejected)
+    app.add_middleware(Unexpected)
     app.add_middleware(SecurityHeaders)
     accesslog.configure()
     app.add_middleware(accesslog.AccessLog)

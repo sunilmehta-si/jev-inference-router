@@ -75,8 +75,9 @@ def analysis(report):
     systems = {
         "Jev with the policy": [r["route"] for r in rows],
         "Jev's choice alone": [r.get("selected_route") for r in rows],
-        "Local Qwen": [r["route"] for r in report["qwen_results"]],
     }
+    if "qwen_results" in report:  # Only a run with --include-qwen has them.
+        systems["Local Qwen"] = [r["route"] for r in report["qwen_results"]]
     made = datetime.fromisoformat(report["created_utc"])
     total, given = len(rows), len(decided)
     out = [
@@ -101,14 +102,15 @@ def analysis(report):
         if max(lows) <= min(highs)
         else "The intervals do not all overlap."
     )
-    only_jev, only_qwen, p = paired(systems["Jev with the policy"], systems["Local Qwen"], expected)
-    out += [
-        "",
-        f"{ranking} Question by question, Jev with the policy got {only_jev} right "
-        f"that Qwen got wrong, and Qwen {only_qwen} that "
-        f"Jev got wrong (exact McNemar p = {p:.2f}).",
-        "",
-    ]
+    if "Local Qwen" in systems:
+        jev, qwen = systems["Jev with the policy"], systems["Local Qwen"]
+        only_jev, only_qwen, p = paired(jev, qwen, expected)
+        ranking += (
+            f" Question by question, Jev with the policy got {only_jev} right "
+            f"that Qwen got wrong, and Qwen {only_qwen} that "
+            f"Jev got wrong (exact McNemar p = {p:.2f})."
+        )
+    out += ["", ranking, ""]
     if given < total:
         out += [
             f"Jev gave no decision for {total - given} of the {total} questions. That "

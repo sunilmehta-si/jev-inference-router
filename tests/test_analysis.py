@@ -135,3 +135,12 @@ def test_the_relevance_scores_of_a_new_report_are_used():
     assert "with the same recorded decisions and relevance scores:" in page
     lost["relevance"]["setup.md"] = Policy.relevance_min
     assert "| 0.65 (the default) | 14 | 0 | 2 |" in analysis(report)
+
+
+def test_a_run_without_the_qwen_comparison_is_analysed_without_it():
+    """`evaluate.py --mode live` without --include-qwen writes one, and it ended in a KeyError."""
+    report = {k: v for k, v in LIVE.items() if k != "qwen_results"}
+    page = analysis(report)
+    assert "Qwen" not in page and "McNemar" not in page
+    assert "| Jev with the policy | 22/24 |" in page and "| Keyword rules | 22/24 |" in page
+    assert "the suite does not rank these systems.\n\n## The confidence limit" in page

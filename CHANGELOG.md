@@ -61,6 +61,17 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `scripts/analyze.py` counts a failed call as a wrong answer instead of ending in a traceback, and its text follows
   the report. `scripts/evaluate.py --mode live` names what is missing in the configuration.
 - The keyword rules no longer read "prefix the" and "suffix the" as a request to fix something.
+- A 408 from Jev is `timeout`, not `rejected`: an outage of 408s never opened the circuit, and the budget took the
+  calls for free.
+- A mistake in the router itself is a 500 with a request ID, the security headers and the error shape of the API that
+  was called, and its access log line has the status. It was plain text, and the log said `null`.
+- OpenAI clients: a `max_completion_tokens` out of range is refused under its own name, content that is not text as
+  `messages.0.content`, and the API page shows the errors `/v1/chat/completions` sends.
+- A question that waits for the same question's call under way reports its own wait; `decision_ms` could be above
+  `total_ms`.
+- `scripts/analyze.py` uses the relevance scores a new report holds, reads a run made without `--include-qwen`, and
+  marks the run's own confidence limit and the default apart.
+- The help text of `router_jev_failures_total` says what it counts: questions without a decision, asked or not.
 
 ## [0.3.0] - 2026-12-17
 

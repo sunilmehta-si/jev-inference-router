@@ -92,8 +92,9 @@ it is being asked. For anything public add TLS and an authenticated ingress.
 `.env`, `.env.*`, `typesafe.txt`, virtual environments, and runtime files are ignored by Git, and
 Docker's context excludes every `.env` file. `.env.example` has empty placeholders.
 `scripts/check_secrets.py` checks the Git index and all of the history against the keys in your `.env`
-without printing them, and CI checks for private file names and common credential prefixes. This is a
-targeted check, not a credential scanner. Revoke a compromised key with its provider.
+without printing them (it names a key that is too short to look for), and CI checks for private file
+names and common credential prefixes. This is a targeted check, not a credential scanner. Revoke a
+compromised key with its provider.
 
 Use your own data and service access. TypeSafe's SDK license and hosted service terms are separate.
 This application does not expose TypeSafe as a standalone proxy or train an imitation model from its

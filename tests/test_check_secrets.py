@@ -119,3 +119,15 @@ def test_the_space_that_the_router_drops_from_a_key_is_not_part_of_it_here(repo,
     (path / ".env").write_text(line + "\n")
     commit(app_py=f"key = '{KEY}'\n")
     assert check(path) == (1, "FAIL: a configured secret occurs in Git content\n")
+
+
+def test_a_key_too_short_to_look_for_is_named_and_not_called_absent(repo):
+    """The fixture's LLM_API_KEY is in the history here, and the check said that the configured keys
+    are absent from it."""
+    path, _, commit = repo
+    commit(app_py="key = 'short'\n")
+    status, said = check(path)
+    assert status == 0 and "Not checked: LLM_API_KEY (shorter than 16 characters" in said
+    assert "short'" not in said and "ROUTER_API_KEY" not in said
+    (path / ".env").write_text(f"ROUTER_API_KEY={KEY}\nLLM_API_KEY=\n")
+    assert "Not checked" not in check(path)[1], "a key that is not set is not missed"

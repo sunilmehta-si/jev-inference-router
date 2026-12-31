@@ -70,6 +70,8 @@ def percent(value):
 
 def analysis(report):
     rows = report["results"]
+    if not rows:
+        raise SystemExit("The report has no questions")
     expected = [r["expected"] for r in rows]
     # A failed call has no route and no numbers: a wrong answer above, and nothing to weigh below.
     decided = [r for r in rows if r["route"] is not None]
@@ -112,6 +114,13 @@ def analysis(report):
             f"Jev got wrong (exact McNemar p = {p:.2f})."
         )
     out += ["", ranking, ""]
+    if not decided:
+        out += [
+            f"Jev gave no decision for any of the {total} questions. That counts as wrong above, "
+            "and leaves nothing to say about the limits.",
+            "",
+        ]
+        return "\n".join(out)
     if given < total:
         out += [
             f"Jev gave no decision for {total - given} of the {total} questions. That "
@@ -152,20 +161,27 @@ def analysis(report):
         f"{given} questions is still compatible with an error rate of up to "
         f"{percent(most_wrong(given))}."
     )
-    separation = (
-        "Any limit between the two separates them, so the default of 0.65 is in the gap and the "
-        "suite cannot say where in it is best."
-        if max(clear) < 0.65 <= min(vague)
-        else "The default of 0.65 does not separate the two."
-    )
+    if clear and vague:
+        separation = (
+            "Any limit between the two separates them, so the default of 0.65 is in the gap and "
+            "the suite cannot say where in it is best."
+            if max(clear) < 0.65 <= min(vague)
+            else "The default of 0.65 does not separate the two."
+        )
+        context = (
+            f"Questions that could be answered got at most {max(clear):.2f}, and questions that "
+            f"lacked context at least {min(vague):.2f}. {separation}"
+        )
+    else:
+        kind = "that lacked context" if clear else "that could be answered"
+        context = f"Jev decided no question {kind}, so this run cannot say what the limit is worth."
     out += [
         "",
         choice,
         "",
         "## The missing-context limit",
         "",
-        f"Questions that could be answered got at most {max(clear):.2f}, and questions that "
-        f"lacked context at least {min(vague):.2f}. {separation}",
+        context,
         "",
         "## What would say more",
         "",

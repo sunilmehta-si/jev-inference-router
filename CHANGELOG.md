@@ -72,6 +72,14 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - `scripts/analyze.py` uses the relevance scores a new report holds, reads a run made without `--include-qwen`, and
   marks the run's own confidence limit and the default apart.
 - The help text of `router_jev_failures_total` says what it counts: questions without a decision, asked or not.
+- A stream whose chunks carry `"error": null` is an answer. The first such chunk ended it as `upstream_error`.
+- Enter that accepts a word in an input method (Hindi, Japanese, Chinese) no longer sends the question half written.
+- `scripts/analyze.py` reads a run in which Jev decided nothing, or only one kind of question; it ended in a traceback.
+  A report without questions is refused.
+- `scripts/analyze.py` applies the missing-context and relevance limits the run was made with, which `scripts/evaluate.py`
+  now records as `needs_context_max` and `relevance_min`. It used the defaults.
+- `scripts/evaluate.py` refuses an `--output` it cannot write before the paid calls, not after them.
+- `scripts/check_secrets.py` names a configured key that is too short to look for; it was called absent.
 
 ## [0.3.0] - 2026-12-17
 

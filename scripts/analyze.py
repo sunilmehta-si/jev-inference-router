@@ -40,7 +40,7 @@ def paired(first, second, expected):
     return only_first, only_second, p
 
 
-def has_document(row, relevance_min=1.2):
+def has_document(row, relevance_min):
     """Whether the policy had a document to answer from. A report older than 0.3.0 does not say."""
     relevance = row.get("relevance")
     if row["selected_route"] != "retrieve" or relevance is None:
@@ -48,7 +48,7 @@ def has_document(row, relevance_min=1.2):
     return any(score >= relevance_min for score in relevance.values())
 
 
-def at_limit(rows, confidence_min, needs_context_max=0.65):
+def at_limit(rows, confidence_min, needs_context_max=0.65, relevance_min=1.2):
     """The policy with another confidence limit: (answered, of those wrong, clarified in vain)."""
     answered = [
         r
@@ -56,7 +56,7 @@ def at_limit(rows, confidence_min, needs_context_max=0.65):
         if r["confidence"] >= confidence_min
         and r["needs_context"] < needs_context_max
         and r["selected_route"] != "clarify"
-        and has_document(r)
+        and has_document(r, relevance_min)
     ]
     wrong = sum(r["selected_route"] != r["expected"] for r in answered)
     due = sum(r["expected"] != "clarify" for r in rows)
@@ -143,9 +143,11 @@ def analysis(report):
         "| Confidence limit | Answered | Wrong route | Clarified although answerable |",
         "|---:|---:|---:|---:|",
     ]
+    # A report that does not name the other two limits was made with their defaults.
+    others = report.get("needs_context_max", 0.65), report.get("relevance_min", 1.2)
     marks = {report["confidence_threshold"]: " (this run)", DEFAULT_LIMIT: " (the default)"}
     for limit in sorted({*LIMITS, *marks}):
-        answered, wrong, in_vain = at_limit(decided, limit)
+        answered, wrong, in_vain = at_limit(decided, limit, *others)
         mark = marks.get(limit, "")
         out.append(f"| {limit:.2f}{mark} | {answered} | {wrong} | {in_vain} |")
     mistakes = given - scores["Jev's choice alone"]

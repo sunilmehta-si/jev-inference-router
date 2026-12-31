@@ -166,6 +166,8 @@ async def run(args):
         "router_version": __version__,
         "router_inputs": fingerprint(),
         "confidence_threshold": settings.confidence_min,
+        "needs_context_max": settings.needs_context_max,
+        "relevance_min": settings.relevance_min,
         "jev_or_demo": summarize(rows),
         "rules": summarize(baseline),
         "accepted_nonclarify_count": len(accepted),

@@ -217,3 +217,12 @@ async def test_an_answer_whose_token_usage_cannot_be_read_is_still_an_answer(usa
             response = await client.post(path, json={"question": "Explain Linux"})
         assert response.status_code == 200
         assert json.loads(response.text.splitlines()[-1])["usage"] == unknown
+
+
+@pytest.mark.asyncio
+async def test_a_chunk_whose_error_is_null_reports_no_error():
+    """Some gateways put every field into each chunk: the first one ended the answer."""
+    chunks = [{"error": None} | c for c in (delta("Linux "), delta("is.", "stop"), USAGE)]
+    gateway = generator(lambda r: httpx.Response(200, text=sse(*chunks, "[DONE]")))
+    pieces, whole = await collect(gateway.stream("Explain Linux", [], 64))
+    assert pieces == ["Linux ", "is."] and whole == Generation("Linux is.", 40, 3)

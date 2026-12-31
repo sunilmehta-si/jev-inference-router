@@ -134,7 +134,7 @@ class LocalGenerator:
                         done = True
                         break
                     chunk = json.loads(data)
-                    if isinstance(chunk, dict) and "error" in chunk:
+                    if isinstance(chunk, dict) and chunk.get("error") is not None:
                         raise StreamError
                     usage = chunk.get("usage") or usage
                     for choice in chunk["choices"]:

@@ -132,3 +132,31 @@ async def test_the_analysis_applies_the_limits_that_the_run_was_made_with(tmp_pa
     answered = report["accepted_nonclarify_count"]
     assert answered > 0
     assert f"| 0.65 (the default) | {answered} |" in analysis(report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["", "file/report.json"])
+async def test_a_report_that_cannot_be_written_is_refused_before_the_paid_calls(
+    tmp_path, monkeypatch, where
+):
+    """--output naming a directory ended in a traceback after all of the calls, with no report."""
+    asked = []
+
+    class Paid(DemoDecider):
+        def __init__(self, settings):
+            pass
+
+        async def decide(self, *args, **options):
+            asked.append(args)
+            return await super().decide(*args, **options)
+
+    monkeypatch.setattr(evaluate, "JevDecider", Paid)
+    settings = Settings(typesafe_key="t" * 24)
+    monkeypatch.setattr(evaluate.Settings, "from_env", classmethod(lambda cls: settings))
+    (tmp_path / "file").write_text("not a directory")
+    options = argparse.Namespace(
+        mode="live", include_qwen=False, reverse_options=False, output=str(tmp_path / where)
+    )
+    with pytest.raises(SystemExit, match="Cannot write the report"):
+        await evaluate.run(options)
+    assert not asked

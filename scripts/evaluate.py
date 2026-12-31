@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import platform
 import statistics
 import sys
@@ -69,9 +70,21 @@ def live_settings():
     return replace(settings, mode="live", router_key=settings.router_key or "not used")
 
 
+def writable(path):
+    """The path, before any paid call: found out after the last one, the whole run would be lost."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        sys.exit(f"Cannot write the report to {path}: {error.strerror}")
+    if path.is_dir() or not os.access(path if path.exists() else path.parent, os.W_OK):
+        sys.exit(f"Cannot write the report to {path}: not a file that can be written")
+    return path
+
+
 async def run(args):
     cases = json.loads((ROOT / "evaluations/cases.json").read_text())
     settings = live_settings() if args.mode == "live" else Settings()
+    path = writable(Path(args.output or ROOT / f"evaluations/{args.mode}-results.json"))
     decider = JevDecider(settings) if args.mode == "live" else DemoDecider()
     generator = LocalGenerator(settings) if args.include_qwen else None
     knowledge = Knowledge()
@@ -197,8 +210,6 @@ async def run(args):
                 "Different tasks; no universal speed claim."
             ),
         }
-    path = Path(args.output or ROOT / f"evaluations/{args.mode}-results.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + "\n")
     print(
         json.dumps(

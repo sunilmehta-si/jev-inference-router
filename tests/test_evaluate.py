@@ -10,6 +10,7 @@ import pytest
 from jev_router.config import Settings
 from jev_router.decision import DecisionUnavailable, DemoDecider
 from scripts import evaluate
+from scripts.analyze import analysis
 from scripts.evaluate import ROOT, percentile, summarize
 
 
@@ -102,3 +103,60 @@ def test_a_live_run_without_its_configuration_says_what_is_missing(tmp_path, var
     assert done.returncode == 1 and not report.exists()
     assert done.stderr.startswith("Configuration: ") and named in done.stderr
     assert "Traceback" not in done.stderr and "ROUTER_API_KEY" not in done.stderr
+
+
+@pytest.mark.asyncio
+async def test_the_analysis_applies_the_limits_that_the_run_was_made_with(tmp_path, monkeypatch):
+    """Only the confidence limit was in the report, so the row "(this run)" was worked out with the
+    default of the other two, whatever ROUTE_NEEDS_CONTEXT_MAX and ROUTE_RELEVANCE_MIN had been."""
+
+    class Unsure(DemoDecider):
+        def __init__(self, settings):
+            pass
+
+        async def decide(self, question, documents, reverse=False):
+            made = await super().decide(question, documents)
+            changed = {"needs_context": 0.7, "relevance": {d["id"]: 1.0 for d in documents}}
+            return made.model_copy(update=changed)
+
+    monkeypatch.setattr(evaluate, "JevDecider", Unsure)
+    settings = Settings(typesafe_key="t" * 24, needs_context_max=0.9, relevance_min=0.8)
+    monkeypatch.setattr(evaluate.Settings, "from_env", classmethod(lambda cls: settings))
+    path = tmp_path / "report.json"
+    options = argparse.Namespace(
+        mode="live", include_qwen=False, reverse_options=False, output=path
+    )
+    assert await evaluate.run(options) == 0
+    report = json.loads(path.read_text())
+    assert (report["needs_context_max"], report["relevance_min"]) == (0.9, 0.8)
+    answered = report["accepted_nonclarify_count"]
+    assert answered > 0
+    assert f"| 0.65 (the default) | {answered} |" in analysis(report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["", "file/report.json"])
+async def test_a_report_that_cannot_be_written_is_refused_before_the_paid_calls(
+    tmp_path, monkeypatch, where
+):
+    """--output naming a directory ended in a traceback after all of the calls, with no report."""
+    asked = []
+
+    class Paid(DemoDecider):
+        def __init__(self, settings):
+            pass
+
+        async def decide(self, *args, **options):
+            asked.append(args)
+            return await super().decide(*args, **options)
+
+    monkeypatch.setattr(evaluate, "JevDecider", Paid)
+    settings = Settings(typesafe_key="t" * 24)
+    monkeypatch.setattr(evaluate.Settings, "from_env", classmethod(lambda cls: settings))
+    (tmp_path / "file").write_text("not a directory")
+    options = argparse.Namespace(
+        mode="live", include_qwen=False, reverse_options=False, output=str(tmp_path / where)
+    )
+    with pytest.raises(SystemExit, match="Cannot write the report"):
+        await evaluate.run(options)
+    assert not asked

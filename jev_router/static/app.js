@@ -97,7 +97,7 @@ $("chat-form").addEventListener("submit", async (e) => {
     busy(false);
   }
 });
-$("question").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("chat-form").requestSubmit();}});
+$("question").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("chat-form").requestSubmit();}});
 $("stop").addEventListener("click",()=>controller?.abort());
 $("clear").addEventListener("click",()=>{$("messages").replaceChildren();$("question").value="";$("error").hidden=true;clearInspector("Waiting for a question","Routing results will appear here.");});
 $("tokens").addEventListener("input",()=>$("token-value").textContent=$("tokens").value);

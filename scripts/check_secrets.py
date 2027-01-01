@@ -10,6 +10,8 @@ from dotenv import dotenv_values
 
 CREDENTIAL = re.compile(rb"(?:sk-ollm-|ts_live_)[A-Za-z0-9_-]{24,}")
 KEY_FILE = "typesafe.txt"
+# A shorter key, such as `dev`, occurs in ordinary text, and would be found in every repository.
+SHORTEST = 16
 
 
 def git(*args, **options):
@@ -26,14 +28,14 @@ def ignored(path):
 
 
 def configured_keys():
-    """The keys in the local .env."""
+    """The keys in the local .env, by name; one that is blank is not configured."""
     env = Path(".env")
     if not env.exists():
-        return []
+        return {}
     # Read as the router reads it, so `export`, quotes, a comment after the value and the space
     # around it are no part of the key.
     values = {name: (value or "").strip() for name, value in dotenv_values(env).items()}
-    return [v.encode() for n, v in values.items() if n.endswith("KEY") and len(v) >= 16]
+    return {name: value for name, value in values.items() if name.endswith("KEY") and value}
 
 
 def contents():
@@ -56,7 +58,7 @@ def problem():
         return "private configuration is tracked"
     if Path(".env").exists() and not ignored(".env"):
         return ".env is not ignored by Git, so it could be committed"
-    keys = configured_keys()
+    keys = [key.encode() for key in configured_keys().values() if len(key) >= SHORTEST]
     for data in contents():
         # UTF-16, which PowerShell's > writes, has a zero byte beside each letter.
         data += data.replace(b"\0", b"") if b"\0" in data else b""
@@ -73,6 +75,8 @@ def main():
     if found := problem():
         sys.exit(f"FAIL: {found}")
     print("PASS: private files untracked; configured keys absent from index and history")
+    if short := [name for name, key in configured_keys().items() if len(key) < SHORTEST]:
+        print(f"Not checked: {', '.join(short)} (shorter than {SHORTEST} characters)")
 
 
 if __name__ == "__main__":

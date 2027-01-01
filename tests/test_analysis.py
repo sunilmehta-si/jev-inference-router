@@ -154,3 +154,39 @@ def test_a_limit_set_for_the_run_is_not_called_the_default():
     assert "| 0.65 (the default) | 14 |" in page and page.count("(the default)") == 1
     assert "| 0.70 | 14 |" in page and "| 0.75 (this run) | 14 |" in page
     assert "(this run)" not in analysis(LIVE)
+
+
+def undecided(report, lost):
+    """The report as evaluate.py writes it when the calls for the `lost` questions failed."""
+    report = json.loads(json.dumps(report))
+    keep = ("id", "expected", "duration_ms")
+    report["results"] = [
+        {k: r[k] for k in keep} | {"route": None, "error": "decision_unavailable"} if lost(r) else r
+        for r in report["results"]
+    ]
+    return report
+
+
+def test_a_run_in_which_jev_decided_nothing_ends_after_the_scores():
+    """With a refused key every call fails, and the page was a traceback: "max() iterable argument
+    is empty"."""
+    page = analysis(undecided(LIVE, lambda r: True))
+    assert "| Jev with the policy | 0/24 |" in page and "| Keyword rules | 22/24 |" in page
+    assert "Jev gave no decision for any of the 24 questions" in page
+    assert "## The confidence limit" not in page and "## The missing-context limit" not in page
+    assert page.endswith(".\n")
+
+
+@pytest.mark.parametrize(
+    ("lost", "kind"), [("clarify", "that lacked context"), ("answerable", "that could be answered")]
+)
+def test_a_run_with_one_kind_of_question_undecided_does_not_compare_the_two(lost, kind):
+    page = analysis(undecided(LIVE, lambda r: (r["expected"] == "clarify") == (lost == "clarify")))
+    assert f"Jev decided no question {kind}, so this run cannot say what the limit" in page
+    assert "got at most" not in page and "separate" not in page
+    assert "| 0.65 (the default) |" in page and "## What would say more" in page
+
+
+def test_a_report_without_questions_is_refused():
+    with pytest.raises(SystemExit, match="no questions"):
+        analysis(LIVE | {"results": []})

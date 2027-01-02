@@ -240,3 +240,26 @@ async def test_a_whole_answer_with_half_a_surrogate_pair_is_still_an_answer():
         response = await client.post("/api/chat", json={"question": "Explain Linux"})
     assert response.status_code == 200
     assert response.json()["answer"] == "Linux \ufffd is \U0001f600."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [{"message": "secret", "code": 400}, "secret"])
+async def test_an_error_sent_with_200_is_the_same_failure_streamed_or_not(error):
+    """The same gateway and the same failure: `upstream_error` in a stream, and in a whole answer
+    "an answer that could not be read"."""
+    gateway, reasons = generator(lambda r: httpx.Response(200, json={"error": error})), []
+    stream = generator(lambda r: httpx.Response(200, text=sse({"error": error}, "[DONE]")))
+    for asked in (
+        gateway.answer("Explain Linux", [], 64),
+        collect(stream.stream("Explain Linux", [], 64)),
+    ):
+        with pytest.raises(GenerationUnavailable) as failed:
+            await asked
+        reasons.append(failed.value.reason)
+    assert reasons == ["upstream_error"] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_whole_answer_whose_error_is_null_is_an_answer():
+    gateway = generator(lambda r: completion("Linux.", error=None))
+    assert (await gateway.answer("Explain Linux", [], 64)).text == "Linux."

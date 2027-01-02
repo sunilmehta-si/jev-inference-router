@@ -26,16 +26,21 @@ class GenerationUnavailable(Exception):
         self.retry_after = retry_after
 
 
-class StreamError(Exception):
-    """An error event in a stream that had started with 200.
+class ReportedError(Exception):
+    """An error in the body of a response with status 200: the whole of it, or an event in a stream.
 
     vLLM sends {"error": {...}} and then [DONE] when generation fails mid-answer. Its code is 400
     for any exception, so it says nothing about the cause: it is the model failing to answer."""
 
 
+def raise_for_error(body):
+    if isinstance(body, dict) and body.get("error") is not None:
+        raise ReportedError
+
+
 def failure(exc):
     """The GenerationUnavailable for an exception raised while asking for an answer."""
-    if isinstance(exc, StreamError):
+    if isinstance(exc, ReportedError):
         return GenerationUnavailable("upstream_error")
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
@@ -140,8 +145,7 @@ class LocalGenerator:
                         done = True
                         break
                     chunk = json.loads(data)
-                    if isinstance(chunk, dict) and chunk.get("error") is not None:
-                        raise StreamError
+                    raise_for_error(chunk)
                     usage = chunk.get("usage") or usage
                     for choice in chunk["choices"]:
                         finish = choice.get("finish_reason") or finish
@@ -154,7 +158,7 @@ class LocalGenerator:
                 raise ValueError("Incomplete answer")
         except (
             httpx.HTTPError,
-            StreamError,
+            ReportedError,
             ValueError,
             KeyError,
             TypeError,
@@ -184,13 +188,21 @@ class LocalGenerator:
             response = await self.client.post(**self.request(question, documents, max_tokens))
             response.raise_for_status()
             body = response.json()
+            raise_for_error(body)
             choice = body["choices"][0]
             content = choice["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("Empty answer")
             truncated = choice.get("finish_reason") == "length"
             return Generation(writable(content), *reported(body.get("usage")), truncated)
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+        except (
+            httpx.HTTPError,
+            ReportedError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
             raise failure(exc) from exc
 
 

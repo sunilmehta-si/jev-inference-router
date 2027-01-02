@@ -147,7 +147,7 @@ class LocalGenerator:
                     chunk = json.loads(data)
                     raise_for_error(chunk)
                     usage = chunk.get("usage") or usage
-                    for choice in chunk["choices"]:
+                    for choice in chunk.get("choices") or []:
                         finish = choice.get("finish_reason") or finish
                         if piece := (choice.get("delta") or {}).get("content"):
                             pieces.append(piece)

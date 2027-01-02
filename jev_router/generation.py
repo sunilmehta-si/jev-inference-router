@@ -72,6 +72,12 @@ def reported(usage):
     return [n if type(n) is int and n >= 0 else None for n in counts]
 
 
+def writable(text):
+    """The text with each lone half of a surrogate pair, which JSON can spell and UTF-8 cannot
+    carry, as U+FFFD. A streamed answer needs none of this: its pieces are sent escaped."""
+    return re.sub("[\ud800-\udfff]", "\ufffd", text)
+
+
 def system_prompt(documents):
     if not documents:
         return SYSTEM
@@ -183,7 +189,7 @@ class LocalGenerator:
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("Empty answer")
             truncated = choice.get("finish_reason") == "length"
-            return Generation(content, *reported(body.get("usage")), truncated)
+            return Generation(writable(content), *reported(body.get("usage")), truncated)
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise failure(exc) from exc
 

@@ -205,3 +205,18 @@ def test_an_env_file_that_cannot_be_read_is_a_configuration_mistake(
     monkeypatch.setattr(config, "load_dotenv", lambda: dotenv.load_dotenv(file))
     with pytest.raises(ConfigError, match=r"\.env (must be UTF-8 text|cannot be read: Perm)"):
         Settings.from_env()
+
+
+LIVE = {"ROUTER_MODE": "live", "TYPESAFE_API_KEY": "t" * 24, "ROUTER_API_KEY": "r" * 24}
+
+
+@pytest.mark.parametrize("login", ["user", "user:made-up", ":made-up"])
+def test_a_login_in_the_gateway_address_beside_a_key_is_refused(env, login):
+    """Both go into the Authorization header. The client puts the login there last, so LLM_API_KEY
+    was never sent, and every question was told that the gateway did not accept it."""
+    env(**LIVE, LLM_BASE_URL=f"http://{login}@gateway/v1", LLM_API_KEY="g" * 24)
+    with pytest.raises(ConfigError, match="LLM_BASE_URL must not have a login") as error:
+        Settings.from_env()
+    assert "made-up" not in str(error.value)
+    env(LLM_API_KEY="")
+    assert login in Settings.from_env().llm_url, "a proxy's login alone is sent"

@@ -123,6 +123,9 @@ class Settings:
         elif "?" in self.llm_url or "#" in self.llm_url:
             # The paths are added at the end, so they would land in the query or the fragment.
             yield "LLM_BASE_URL must not have a query or a fragment"
+        elif self.mode == "live" and self.llm_key and (url.username or url.password):
+            # There is one Authorization header, and the client would put the login in it.
+            yield "LLM_BASE_URL must not have a login (user:password@) when LLM_API_KEY is set"
 
     @classmethod
     def from_env(cls):

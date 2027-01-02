@@ -220,3 +220,14 @@ def test_a_login_in_the_gateway_address_beside_a_key_is_refused(env, login):
     assert "made-up" not in str(error.value)
     env(LLM_API_KEY="")
     assert login in Settings.from_env().llm_url, "a proxy's login alone is sent"
+
+
+def test_a_missing_key_does_not_hide_another_one_that_is_wrong(env):
+    """A new .env with the placeholder still in it and no router key took two rounds to mend."""
+    env(ROUTER_MODE="live", TYPESAFE_API_KEY="your key here", ROUTER_API_KEY="")
+    with pytest.raises(ConfigError, match="Live mode requires .*; TYPESAFE_API_KEY must be"):
+        Settings.from_env()
+    env(TYPESAFE_API_KEY="")
+    with pytest.raises(ConfigError) as error:
+        Settings.from_env()
+    assert str(error.value) == "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"

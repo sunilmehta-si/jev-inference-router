@@ -83,7 +83,7 @@ class Settings:
             yield "ROUTER_FALLBACK must be clarify or rules"
         if self.mode == "live" and (not self.typesafe_key or not self.router_key):
             yield "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
-        elif self.mode == "live" and (not sendable(self.typesafe_key) or " " in self.typesafe_key):
+        if self.mode == "live" and (not sendable(self.typesafe_key) or " " in self.typesafe_key):
             # The SDK refuses such a key when the router starts: a placeholder left in .env.
             yield "TYPESAFE_API_KEY must be printable ASCII without spaces"
         if not sendable(self.router_key):

@@ -58,7 +58,10 @@ def problem():
         return "private configuration is tracked"
     if Path(".env").exists() and not ignored(".env"):
         return ".env is not ignored by Git, so it could be committed"
-    keys = [key.encode() for key in configured_keys().values() if len(key) >= SHORTEST]
+    try:
+        keys = [key.encode() for key in configured_keys().values() if len(key) >= SHORTEST]
+    except UnicodeDecodeError:
+        return ".env is not UTF-8 text, so its keys cannot be looked for"
     for data in contents():
         # UTF-16, which PowerShell's > writes, has a zero byte beside each letter.
         data += data.replace(b"\0", b"") if b"\0" in data else b""

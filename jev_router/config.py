@@ -126,7 +126,12 @@ class Settings:
 
     @classmethod
     def from_env(cls):
-        load_dotenv()
+        try:
+            load_dotenv()
+        except UnicodeDecodeError:
+            raise ConfigError(".env must be UTF-8 text") from None
+        except OSError as error:
+            raise ConfigError(f".env cannot be read: {error.strerror}") from None
         values, problems = {}, []
         for name, variable in VARIABLES.items():
             text = os.getenv(variable, "").strip()

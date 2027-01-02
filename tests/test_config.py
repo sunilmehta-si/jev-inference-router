@@ -1,7 +1,9 @@
+import os
 import re
 from dataclasses import fields
 from pathlib import Path
 
+import dotenv
 import pytest
 from typesafe_sdk import AsyncTypeSafeClient, TypeSafeError
 
@@ -187,3 +189,19 @@ def test_a_gateway_address_that_the_client_refuses_is_a_configuration_mistake(en
 def test_a_gateway_address_that_the_client_takes_is_fine(env, url):
     env(LLM_BASE_URL=url)
     assert Settings.from_env().llm_url == url
+
+
+@pytest.mark.parametrize("kind", ["utf-16", "latin-1", "unreadable"])
+def test_an_env_file_that_cannot_be_read_is_a_configuration_mistake(
+    env, monkeypatch, tmp_path, kind
+):
+    """PowerShell's > writes UTF-16: `check` and the start ended in a UnicodeDecodeError."""
+    file = tmp_path / ".env"
+    file.write_bytes("# clé\nROUTER_MODE=demo\n".encode("utf-8" if kind == "unreadable" else kind))
+    if kind == "unreadable":
+        file.chmod(0)
+        if os.access(file, os.R_OK):
+            pytest.skip("root reads every file")
+    monkeypatch.setattr(config, "load_dotenv", lambda: dotenv.load_dotenv(file))
+    with pytest.raises(ConfigError, match=r"\.env (must be UTF-8 text|cannot be read: Perm)"):
+        Settings.from_env()

@@ -131,3 +131,9 @@ def test_a_key_too_short_to_look_for_is_named_and_not_called_absent(repo):
     assert "short'" not in said and "ROUTER_API_KEY" not in said
     (path / ".env").write_text(f"ROUTER_API_KEY={KEY}\nLLM_API_KEY=\n")
     assert "Not checked" not in check(path)[1], "a key that is not set is not missed"
+
+
+def test_an_env_file_whose_keys_cannot_be_read_is_a_finding_not_a_crash(repo):
+    path = repo[0]
+    (path / ".env").write_bytes(f"ROUTER_API_KEY={KEY}\n".encode("utf-16"))
+    assert check(path) == (1, "FAIL: .env is not UTF-8 text, so its keys cannot be looked for\n")

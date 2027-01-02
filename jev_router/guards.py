@@ -90,14 +90,20 @@ class Cache(Guard):
             call = asyncio.ensure_future(self.inner.decide(question, documents, reverse))
             self.deciding[key] = call
             call.add_done_callback(lambda done: self.decided(key, done))
-            return await asyncio.shield(call)
+            return await self.result(call)
         self.metrics.cache.labels("hit").inc()
         joined = time.perf_counter()
-        decision = await asyncio.shield(call)
+        decision = await self.result(call)
         waited = (time.perf_counter() - joined) * 1000
         return decision.model_copy(
             update={"cached": True, "input_tokens": 0, "duration_ms": waited}
         )
+
+    async def result(self, call):
+        """The call's decision; a caller that leaves does not cancel it. Not asyncio.shield, which
+        has the loop log the traceback of a call that fails later, with what Jev answered in it."""
+        await asyncio.wait({call})
+        return call.result()
 
     def decided(self, key, call):
         del self.deciding[key]

@@ -264,3 +264,27 @@ async def test_the_tokens_of_a_call_whose_caller_left_are_counted_too():
     assert "router_jev_input_tokens_total 800.0" in text, "once a call, and none for a cached one"
     spent = metrics.registry.get_sample_value("router_jev_spent_today_usd")
     assert spent == pytest.approx(cost_usd(800)), "what the budget counted for the same calls"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("joined", [False, True])
+async def test_a_call_that_fails_after_its_caller_left_writes_nothing_to_the_log(joined):
+    """asyncio.shield reports such a failure to the event loop, which logged its traceback with what
+    Jev had answered in it."""
+    release, reported = asyncio.Event(), []
+
+    class Refusing(Decider):
+        async def decide(self, *args):
+            await release.wait()
+            raise DecisionUnavailable("rejected") from ValueError("what Jev answered")
+
+    asyncio.get_running_loop().set_exception_handler(lambda loop, seen: reported.append(seen))
+    cache = Cache(Refusing(None), Metrics())
+    callers = [asyncio.create_task(ask(cache)) for _ in range(1 + joined)]
+    await asyncio.sleep(0)
+    callers[-1].cancel()
+    await asyncio.gather(callers[-1], return_exceptions=True)
+    release.set()
+    assert await asyncio.gather(*callers[:-1]) == [["rejected"]] * joined
+    await asyncio.sleep(0.01)
+    assert not reported and not cache.deciding

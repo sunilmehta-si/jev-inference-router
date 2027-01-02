@@ -105,7 +105,8 @@ docker run --rm -p 127.0.0.1:8100:8100 jev-inference-router:local
 ```
 
 This starts demo mode. To run live in Docker Desktop, pass `--env-file .env` and
-`-e LLM_BASE_URL=http://host.docker.internal:8000/v1`. The Qwen engine remains native
+`-e LLM_BASE_URL=http://host.docker.internal:8000/v1`. Docker keeps quotes around a value in that
+file, and the router then refuses to start, so write the values without them. The Qwen engine remains native
 on macOS. Bind only to localhost for this local demonstration.
 
 Ctrl+C stops each foreground service. Stop the router before changing `.env`, then

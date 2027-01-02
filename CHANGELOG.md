@@ -80,6 +80,17 @@ All notable changes to this project. The format follows [Keep a Changelog](https
   now records as `needs_context_max` and `relevance_min`. It used the defaults.
 - `scripts/evaluate.py` refuses an `--output` it cannot write before the paid calls, not after them.
 - `scripts/check_secrets.py` names a configured key that is too short to look for; it was called absent.
+- **The router refuses to start, naming the variable, where it used to start and fail later:** on a value with quotes
+  around it, which `docker run --env-file` keeps (a quoted `ROUTER_API_KEY` gave a 401 to every caller with the right
+  key), and on a login in `LLM_BASE_URL` beside `LLM_API_KEY`, which was sent in the key's place.
+- An `.env` that is not UTF-8 text, or cannot be read, is named in one line. `python -m jev_router`, its `check` and
+  `scripts/check_secrets.py` ended in a traceback.
+- `check` names a malformed `TYPESAFE_API_KEY` also when `ROUTER_API_KEY` is missing.
+- A Jev call that fails after its caller has left logs no traceback; Jev's answer was in it.
+- An error that a gateway sends with status 200 is `upstream_error` for a whole answer too, not `invalid_response`.
+- A whole answer with half a surrogate pair in it is an answer. It was a 500, and the log and the metrics said `ok`.
+- A stream whose last chunk has `"choices": null` is an answer. The caller got all of it and then an error.
+- A question nested a thousand deep is a 422, not a 500, and `"include_usage": null` is one that was not sent.
 
 ## [0.3.0] - 2026-12-17
 

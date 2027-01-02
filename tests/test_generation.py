@@ -226,3 +226,60 @@ async def test_a_chunk_whose_error_is_null_reports_no_error():
     gateway = generator(lambda r: httpx.Response(200, text=sse(*chunks, "[DONE]")))
     pieces, whole = await collect(gateway.stream("Explain Linux", [], 64))
     assert pieces == ["Linux ", "is."] and whole == Generation("Linux is.", 40, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_whole_answer_with_half_a_surrogate_pair_is_still_an_answer():
+    """A gateway that cuts a JSON string between the two halves of an emoji sends one of them. It
+    has no UTF-8, so writing the answer was a 500, with the outcome "ok" in the metrics."""
+    half = '{"choices": [{"message": {"content": "Linux \\ud83d is \\ud83d\\ude00."}}]}'
+    app = create_app(Settings(), DemoDecider(), generator(lambda r: httpx.Response(200, text=half)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        response = await client.post("/api/chat", json={"question": "Explain Linux"})
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Linux \ufffd is \U0001f600."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [{"message": "secret", "code": 400}, "secret"])
+async def test_an_error_sent_with_200_is_the_same_failure_streamed_or_not(error):
+    """The same gateway and the same failure: `upstream_error` in a stream, and in a whole answer
+    "an answer that could not be read"."""
+    gateway, reasons = generator(lambda r: httpx.Response(200, json={"error": error})), []
+    stream = generator(lambda r: httpx.Response(200, text=sse({"error": error}, "[DONE]")))
+    for asked in (
+        gateway.answer("Explain Linux", [], 64),
+        collect(stream.stream("Explain Linux", [], 64)),
+    ):
+        with pytest.raises(GenerationUnavailable) as failed:
+            await asked
+        reasons.append(failed.value.reason)
+    assert reasons == ["upstream_error"] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_whole_answer_whose_error_is_null_is_an_answer():
+    gateway = generator(lambda r: completion("Linux.", error=None))
+    assert (await gateway.answer("Explain Linux", [], 64)).text == "Linux."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choices", [{"choices": None}, {}])
+async def test_a_chunk_without_choices_does_not_end_the_answer(choices):
+    """A gateway in Go writes an empty list as null, in the chunk with the usage: the answer was
+    complete, and the caller got an error after its last word."""
+    last = choices | {"usage": USAGE["usage"]}
+    body = sse(delta("Linux "), delta("is.", "stop"), last, "[DONE]")
+    gateway = generator(lambda r: httpx.Response(200, text=body))
+    pieces, whole = await collect(gateway.stream("Explain Linux", [], 64))
+    assert pieces == ["Linux ", "is."] and whole == Generation("Linux is.", 40, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_stream_of_chunks_without_choices_is_no_answer():
+    gateway = generator(lambda r: httpx.Response(200, text=sse({"choices": None}, "[DONE]")))
+    with pytest.raises(GenerationUnavailable) as failed:
+        await collect(gateway.stream("Explain Linux", [], 64))
+    assert failed.value.reason == "invalid_response"

@@ -1,7 +1,9 @@
+import os
 import re
 from dataclasses import fields
 from pathlib import Path
 
+import dotenv
 import pytest
 from typesafe_sdk import AsyncTypeSafeClient, TypeSafeError
 
@@ -187,3 +189,70 @@ def test_a_gateway_address_that_the_client_refuses_is_a_configuration_mistake(en
 def test_a_gateway_address_that_the_client_takes_is_fine(env, url):
     env(LLM_BASE_URL=url)
     assert Settings.from_env().llm_url == url
+
+
+@pytest.mark.parametrize("kind", ["utf-16", "latin-1", "unreadable"])
+def test_an_env_file_that_cannot_be_read_is_a_configuration_mistake(
+    env, monkeypatch, tmp_path, kind
+):
+    """PowerShell's > writes UTF-16: `check` and the start ended in a UnicodeDecodeError."""
+    file = tmp_path / ".env"
+    file.write_bytes("# clé\nROUTER_MODE=demo\n".encode("utf-8" if kind == "unreadable" else kind))
+    if kind == "unreadable":
+        file.chmod(0)
+        if os.access(file, os.R_OK):
+            pytest.skip("root reads every file")
+    monkeypatch.setattr(config, "load_dotenv", lambda: dotenv.load_dotenv(file))
+    with pytest.raises(ConfigError, match=r"\.env (must be UTF-8 text|cannot be read: Perm)"):
+        Settings.from_env()
+
+
+LIVE = {"ROUTER_MODE": "live", "TYPESAFE_API_KEY": "t" * 24, "ROUTER_API_KEY": "r" * 24}
+
+
+@pytest.mark.parametrize("login", ["user", "user:made-up", ":made-up"])
+def test_a_login_in_the_gateway_address_beside_a_key_is_refused(env, login):
+    """Both go into the Authorization header. The client puts the login there last, so LLM_API_KEY
+    was never sent, and every question was told that the gateway did not accept it."""
+    env(**LIVE, LLM_BASE_URL=f"http://{login}@gateway/v1", LLM_API_KEY="g" * 24)
+    with pytest.raises(ConfigError, match="LLM_BASE_URL must not have a login") as error:
+        Settings.from_env()
+    assert "made-up" not in str(error.value)
+    env(LLM_API_KEY="")
+    assert login in Settings.from_env().llm_url, "a proxy's login alone is sent"
+
+
+def test_a_missing_key_does_not_hide_another_one_that_is_wrong(env):
+    """A new .env with the placeholder still in it and no router key took two rounds to mend."""
+    env(ROUTER_MODE="live", TYPESAFE_API_KEY="your key here", ROUTER_API_KEY="")
+    with pytest.raises(ConfigError, match="Live mode requires .*; TYPESAFE_API_KEY must be"):
+        Settings.from_env()
+    env(TYPESAFE_API_KEY="")
+    with pytest.raises(ConfigError) as error:
+        Settings.from_env()
+    assert str(error.value) == "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_quotes_that_docker_leaves_around_a_value_are_named(env, quote):
+    """`docker run --env-file .env` keeps the quotes that the router drops when it reads the file
+    itself. `check` called the keys valid, and every caller with the right one got a 401."""
+    key = "r" * 24
+    env(
+        **LIVE | {"ROUTER_API_KEY": f"{quote}{key}{quote}"}, LLM_BASE_URL=f"{quote}http://g/{quote}"
+    )
+    with pytest.raises(ConfigError) as error:
+        Settings.from_env()
+    assert str(error.value) == "; ".join(
+        f"{name} must not have quotes around it (docker --env-file keeps them)"
+        for name in ("ROUTER_API_KEY", "LLM_BASE_URL")
+    )
+    env(ROUTER_API_KEY=key + quote, LLM_BASE_URL="")
+    assert Settings.from_env().router_key == key + quote, "a quote that is part of the key"
+
+
+def test_quotes_in_the_env_file_itself_are_fine(env, monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text('LLM_BASE_URL="http://gateway/v1/"\n')
+    values = dotenv.dotenv_values(tmp_path / ".env")
+    monkeypatch.setattr(config, "load_dotenv", lambda: env(**values))
+    assert Settings.from_env().llm_url == "http://gateway/v1"

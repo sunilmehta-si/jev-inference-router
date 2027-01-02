@@ -84,9 +84,10 @@ def create_app(settings=None, decider=None, generator=None):
             return openai_api.error(400, f"{where}: {first['msg']}" if where else first["msg"])
         try:
             return await request_validation_exception_handler(request, exc)
-        except ValueError:
+        except (ValueError, RecursionError):
             # The answer repeats what was sent, and half a surrogate pair or NaN cannot be
-            # written as JSON: the same errors then, without the value.
+            # written as JSON, nor can lists nested a thousand deep: the same errors then,
+            # without the value.
             errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
             return JSONResponse({"detail": jsonable_encoder(errors)}, 422)
 

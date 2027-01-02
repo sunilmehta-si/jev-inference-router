@@ -101,6 +101,24 @@ async def test_a_refusal_does_not_fail_on_the_value_it_would_repeat(body, field)
         assert blank["input"] == "", "a value that can be repeated still is"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", ['{"question": %s}', '{"question": "Explain Linux", "x": %s}'])
+async def test_a_value_nested_too_deep_to_be_repeated_is_refused_and_not_a_500(body):
+    """JSON of a few kilobytes is read at a depth at which writing it back ran out of stack."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(create_app(Settings()), raise_app_exceptions=False),
+        base_url="http://test",
+    ) as c:
+        answer = await c.post(
+            "/api/chat",
+            content=body % ("[" * 2000 + "]" * 2000),
+            headers={"Content-Type": "application/json"},
+        )
+    assert answer.status_code == 422
+    (error,) = answer.json()["detail"]
+    assert error["loc"][0] == "body" and error["msg"]
+
+
 async def post(app, messages, headers=()):
     """Sends a POST one ASGI message at a time. Returns (status, body, messages not read)."""
     sent = []

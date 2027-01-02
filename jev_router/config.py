@@ -138,6 +138,12 @@ class Settings:
         values, problems = {}, []
         for name, variable in VARIABLES.items():
             text = os.getenv(variable, "").strip()
+            if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'":
+                problems.append(
+                    f"{variable} must not have quotes around it (docker --env-file keeps them)"
+                )
+                # Go on with what was meant, so that only the quotes are named for it.
+                text = text[1:-1].strip()
             if not text:
                 continue
             kind = type(getattr(cls, name))

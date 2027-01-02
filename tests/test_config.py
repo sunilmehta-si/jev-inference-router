@@ -231,3 +231,28 @@ def test_a_missing_key_does_not_hide_another_one_that_is_wrong(env):
     with pytest.raises(ConfigError) as error:
         Settings.from_env()
     assert str(error.value) == "Live mode requires TYPESAFE_API_KEY and ROUTER_API_KEY"
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_quotes_that_docker_leaves_around_a_value_are_named(env, quote):
+    """`docker run --env-file .env` keeps the quotes that the router drops when it reads the file
+    itself. `check` called the keys valid, and every caller with the right one got a 401."""
+    key = "r" * 24
+    env(
+        **LIVE | {"ROUTER_API_KEY": f"{quote}{key}{quote}"}, LLM_BASE_URL=f"{quote}http://g/{quote}"
+    )
+    with pytest.raises(ConfigError) as error:
+        Settings.from_env()
+    assert str(error.value) == "; ".join(
+        f"{name} must not have quotes around it (docker --env-file keeps them)"
+        for name in ("ROUTER_API_KEY", "LLM_BASE_URL")
+    )
+    env(ROUTER_API_KEY=key + quote, LLM_BASE_URL="")
+    assert Settings.from_env().router_key == key + quote, "a quote that is part of the key"
+
+
+def test_quotes_in_the_env_file_itself_are_fine(env, monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text('LLM_BASE_URL="http://gateway/v1/"\n')
+    values = dotenv.dotenv_values(tmp_path / ".env")
+    monkeypatch.setattr(config, "load_dotenv", lambda: env(**values))
+    assert Settings.from_env().llm_url == "http://gateway/v1"

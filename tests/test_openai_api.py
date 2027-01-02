@@ -171,6 +171,17 @@ async def test_a_null_stream_is_no_stream_as_in_openais_api():
     assert response.status_code == 200 and response.json()["object"] == "chat.completion"
 
 
+@pytest.mark.asyncio
+async def test_a_null_include_usage_is_one_that_was_not_sent():
+    """`"stream_options": null` was fine and `{"include_usage": null}` a 400."""
+    response = await complete(
+        Generation("Linux is.", 40, 2), stream=True, stream_options={"include_usage": None}
+    )
+    assert response.status_code == 200
+    *_, last, done = events(response.text)
+    assert last["choices"][0]["finish_reason"] == "stop" and done == "[DONE]", "no usage chunk"
+
+
 async def ask_with(content):
     generator = Answer(Generation("Linux is"))
     app = create_app(LIVE, DemoDecider(), generator)
